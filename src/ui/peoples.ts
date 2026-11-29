@@ -127,6 +127,8 @@ const SQ_KM_PER_SQ_MI = 2.589988;
 const perSqMi = (v: number) => (v >= 10 ? Math.round(v).toLocaleString() : v >= 1 ? v.toFixed(1) : v.toFixed(2));
 /** People per square mile at which the density map is fullest (it grades on a log scale below). */
 const DENSITY_TOP = 20;
+/** The population brush's density steps (people per sq mi): none, the wild, and farming country from thin to crowded. */
+const DENSITY_PICKS: [number, string][] = [[0, 'None (clear)'], [0.2, 'Wilderness'], [1, 'Sparse'], [3, 'Thin'], [8, 'Settled'], [20, 'Farmed'], [45, 'Dense'], [90, 'Crowded']];
 /** And below which it shows nothing. */
 const DENSITY_FLOOR = 0.005;
 /** A place's attraction for a race, part by part (attraction.ts). */
@@ -259,6 +261,9 @@ export function createPeoples(d: PeoplesDeps): Peoples {
   let addWhat: 'tribe' | 'dawn' | 'people' = 'tribe';
   /** The population brush: people per province, whose people they are, the provinces painted this stroke, and a count of changes (for the heat map). */
   let addPeople = 500;
+  /** Set by a number of people per province, or by a density (people per square mile, times each province's area). */
+  let addBy: 'density' | 'count' = 'density';
+  let addDensity = 5;
   let addPeopleClan: 'nearest' | 'selected' = 'nearest';
   let painting: Set<number> | null = null;
   let paintRev = 0;
@@ -300,17 +305,19 @@ export function createPeoples(d: PeoplesDeps): Peoples {
         if (dd < best) [best, clan] = [dd, q.clan];
       }
     }
-    if (addPeople > 0 && clan < 0) {
+    if ((addBy === 'density' ? addDensity : addPeople) > 0 && clan < 0) {
       painting.clear();
       toast(addPeopleClan === 'selected' ? 'Select a tribe or town first: its clan’s people are the ones added.' : `Place a tribe or dawn city of the ${raceName(addRace)} first: the people added are its clan’s.`);
       painting = null;
       return;
     }
-    if (populateProvince(s, e, lib(), addRace, p, addPeople, clan)) {
+    const people = addBy === 'density' ? Math.round((addDensity * e.prov.area[p]) / SQ_KM_PER_SQ_MI) : addPeople;
+    if ((addBy === 'density' ? addDensity : addPeople) > 0 && clan < 0) return;
+    if (populateProvince(s, e, lib(), addRace, p, people, clan)) {
       paintRev++;
       landDirty = true;
       d.redraw();
-    } else if (addPeople > 0 && !warned) {
+    } else if ((addBy === 'density' ? addDensity : addPeople) > 0 && !warned) {
       warned = true;
       toast(`The ${raceName(addRace)} can’t live in that province (its climate or ground is against them, per the Library).`);
     }
@@ -2401,12 +2408,24 @@ export function createPeoples(d: PeoplesDeps): Peoples {
                 : null,
               addWhat === 'people'
                 ? h('div', {},
-                    h('div', { class: 'field' }, h('label', {}, 'People per province'), h('select', { onchange: (e: Event) => { addPeople = Number((e.target as HTMLSelectElement).value); render(); } }, ...[0, 100, 250, 500, 1000, 2500, 5000, 10000, 25000].map((v) => h('option', { value: String(v), selected: v === addPeople }, v ? v.toLocaleString() : 'None (clear)')))),
-                    numberField({ label: 'Or exactly', value: addPeople, min: 0, max: 100000, step: 50, change: (v) => { addPeople = Math.max(0, Math.min(100000, Math.round(v))); } }),
+                    choice<'density' | 'count'>('Set', [{ value: 'density', label: 'A density' }, { value: 'count', label: 'People per province' }], addBy, (v) => { addBy = v; render(); }),
+                    addBy === 'density'
+                      ? h('div', {},
+                          h('div', { class: 'field' }, h('span', { class: 'label' }, 'Density (people per sq mi)'),
+                            h('div', { class: 'density-picks', role: 'radiogroup', 'aria-label': 'Density' },
+                              ...DENSITY_PICKS.map(([v, name]) => h('button', { type: 'button', role: 'radio', 'aria-checked': v === addDensity ? 'true' : 'false', class: 'density-pick', onclick: () => { addDensity = v; render(); } },
+                                h('span', { class: 'density-swatch', style: `background:${v ? densityColour(v) ?? 'transparent' : 'transparent'}` }),
+                                h('span', {}, name), h('span', { class: 'muted' }, v ? ` ${perSqMi(v)}` : ''))))),
+                          numberField({ label: 'Or exactly (per sq mi)', value: addDensity, min: 0, max: 1000, step: 0.5, change: (v) => { addDensity = Math.max(0, Math.min(1000, v)); } }),
+                          h('p', { class: 'muted small' }, `Each province you paint gets this many people for every square mile of it (a 1,000 sq mi province at ${perSqMi(addDensity)} gets about ${Math.round(addDensity * 1000).toLocaleString()}). The swatches are the population heat map’s colours, which are deepest from 20 a square mile. For how many the land can hold, see View → Food capacity: farmers fill up to it, foragers far below it.`),
+                        )
+                      : null,
+                    addBy === 'count' ? h('div', { class: 'field' }, h('label', {}, 'People per province'), h('select', { onchange: (e: Event) => { addPeople = Number((e.target as HTMLSelectElement).value); render(); } }, ...[0, 100, 250, 500, 1000, 2500, 5000, 10000, 25000].map((v) => h('option', { value: String(v), selected: v === addPeople }, v ? v.toLocaleString() : 'None (clear)')))) : null,
+                    addBy === 'count' ? numberField({ label: 'Or exactly', value: addPeople, min: 0, max: 100000, step: 50, change: (v) => { addPeople = Math.max(0, Math.min(100000, Math.round(v))); } }) : null,
                     choice<'nearest' | 'selected'>('Whose people', [{ value: 'nearest', label: 'The nearest clan of the race' }, { value: 'selected', label: 'The selected one’s clan', disabled: selected === null }], addPeopleClan, (v) => { addPeopleClan = v; }),
                   )
                 : null,
-              h('p', { class: 'muted small' }, addWhat === 'dawn' ? 'Click the map to set the race’s dawn city there (each race has one: if it has one already, it moves).' : addWhat === 'people' ? 'Click a province, or drag across several, to give each that many of the race living in its countryside (it replaces the race’s people already there; None clears them). They are the clan’s people, of its culture and faith, and the clan takes any province no one holds. A farming clan’s people fill the land up to what its farms feed; others live off the wild, which feeds far fewer, so the rest die back. Show the population heat map (View) to see them.' : 'Click the map to place a tribe there.'),
+              h('p', { class: 'muted small' }, addWhat === 'dawn' ? 'Click the map to set the race’s dawn city there (each race has one: if it has one already, it moves).' : addWhat === 'people' ? 'Click a province, or drag across several, to give each that density (or number) of the race living in its countryside (it replaces the race’s people already there; None clears them). They are the clan’s people, of its culture and faith, and the clan takes any province no one holds. A farming clan’s people fill the land up to what its farms feed; others live off the wild, which feeds far fewer, so the rest die back. Show the population heat map (View) to see them.' : 'Click the map to place a tribe there.'),
             )
           : h('p', { class: 'muted small' }, 'Click a tribe or dawn city to see it; drag it to move it (a tribe’s summer and winter grounds move with it).'),
       );

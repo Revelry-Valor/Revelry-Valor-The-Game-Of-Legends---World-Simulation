@@ -468,3 +468,7 @@ button.link { background: none; border: none; padding: 0 0.3rem 0 0; color: var(
 .range4-marks span:nth-child(even) { top: 1.1rem; }
 .range4-marks span:first-child { transform: none; }
 .range4-marks span:last-child { transform: translateX(-100%); }
+.density-picks { display: flex; flex-wrap: wrap; gap: 0.3rem; }
+.density-pick { display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.2rem 0.55rem; font-size: 0.85rem; }
+.density-pick[aria-checked='true'] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.density-swatch { width: 0.9rem; height: 0.9rem; border-radius: 3px; border: 1px solid var(--line); display: inline-block; }
