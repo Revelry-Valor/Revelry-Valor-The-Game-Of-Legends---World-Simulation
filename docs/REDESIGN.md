@@ -1696,6 +1696,13 @@ Food sets how many people the land can hold, and transport how far food can trav
 - *Shown:* the treaty is listed among a realm's relations; a town's card shows what it may learn next and that it would learn it.
 
 With this the diplomacy list's "still to come" items for Phase 9 are built: vassals and tributaries, claims by marriage and wards, embargoes and gifts, and knowledge exchange.
+
+**Changed (the designer's call): opinion from −100 to +100, and who knows whom** (`sim/politics.ts`)
+- *The scale:* opinion between two realms is shown from −100 (hatred) to +100 (fast friends); 0 is no dealings at all. (Within the simulation it is kept as −1 … 1; every threshold in these notes reads as a hundredth: "opinion below −0.4" is −40, "0.3 or more" is +30.) Its words stay: hostile under −50, cold under −20, neutral to +20, cordial to +50, friends above.
+- *Neighbours:* realms whose towns or tribes come within about 190 miles (300 km) of each other form an opinion, as before, from their cultures, faiths, remembered deeds, treaties and broken treaties.
+- *Old dealings, however far:* realms that have dealt with each other keep forming an opinion however far apart they drift: a treaty between them, deeds remembered, an embargo, a gift in the last ten years, a war or an attack in the last ten, or trade between their towns.
+- *Word of mouth:* realms that have never met hear of each other through the realms they know that know the other: what those think of it, ill report counting twice as much as good (half of it against a quarter), and every treaty either has broken known to all. So a far realm known for its wars and betrayals is thought ill of even by those it never met. Such an opinion moves a fifth of the way a year and is marked "by report" on the realm card; it gives no treaties, and fades when no one speaks of the other any more.
+- *No dealings:* realms with no contact, no dealings and nothing heard have no opinion of each other: 0.
 - **Views:** a realm's card adds its royal family, claimants and their backing, discontented towns, treaties broken, and its relations with each realm it knows (opinion and pacts); a town shows its loyalty and unrest; a **Treaties** section lists every realm's pacts; spies are dark dots on the map (with their mission on hover), bridges stone spans on the ways layer, and fords are named on hover.
 
 **Built (Phase 9, step 3): faiths and gods.**
