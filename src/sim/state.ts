@@ -147,6 +147,15 @@ export interface Royal {
   house: string;
   female: boolean;
   born: number;
+  /** Raised as a ward at another realm's court (its clan id): they hold it dear. */
+  fondOf?: number;
+}
+
+/** A noble child held at another court as a guarantee of a treaty (REDESIGN.md 8.5, hostage and ward exchange). */
+export interface Ward extends Royal {
+  /** The realm it comes from, and since when it has been held. */
+  from: number;
+  since: number;
 }
 
 /** A claimant to a throne: a rival heir, or the true line put aside. */
@@ -166,6 +175,8 @@ export interface Pact {
   /** Tribute: the share of what the payer can spare it pays each year (it starts at a tenth and follows the overlord's mood), and what it paid last year (worth). */
   rate?: number;
   paid?: number;
+  /** A noble child of one side raised at the other's court, as a guarantee. */
+  ward?: Ward;
   since: number;
   /** Shared roads and bridges between the capitals, as a term (trade and defence pacts). */
   roads?: boolean;

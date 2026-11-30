@@ -8,11 +8,11 @@ import type { Library } from '../src/core/library';
 import { buildEnv, type Env } from '../src/sim/env';
 import { addDawnCity, addTribe, attractionFor, clanLand, eligibleRaces, newSim, placeStart, populateProvince, stepDays } from '../src/sim/sim';
 import { countryOf } from '../src/sim/pops';
-import { DAYS_PER_YEAR, dateText, type Clan, type Hero, type Settlement, type SimState } from '../src/sim/state';
+import { DAYS_PER_YEAR, dateText, type Clan, type Hero, type RealmRelation, type Settlement, type SimState } from '../src/sim/state';
 import { fight, total, type Ground, type Side } from '../src/sim/battle';
 import { borderMap } from '../src/ui/borders';
 import { ensureRealm, nationsYear, type NationContext } from '../src/sim/nations';
-import { hasPact, noteAttack, politicsYear, relationOf, spiesDay, type PoliticsContext } from '../src/sim/politics';
+import { hasPact, noteAttack, politicsYear, relationOf, sendWard, spiesDay, type PoliticsContext } from '../src/sim/politics';
 import { waysYear } from '../src/sim/ways';
 import { findWay } from '../src/sim/roads';
 import { armiesDay, conquer, declareWar, overlordOf, raiseArmy, tributeLordOf, tributeWanted, tributeYear, TRIBUTE_CRUSHING, wallLevel, warOutlook, warsMonth, warsYear, type WarContext } from '../src/sim/wars';
@@ -1357,6 +1357,84 @@ describe('sieges, occupation and conquest', () => {
     tributeYear(c);
     expect(b.economy!.stores.grain).toBeLessThanOrEqual(4000 * (1 - TRIBUTE_CRUSHING) + 1);
     expect(grain).toBeGreaterThanOrEqual(0);
+  });
+
+  it('holds a ward as a guarantee: the giver thinks hard before striking, and pays for it if it does', () => {
+    const { sim, c, A, B } = setup(721);
+    const key = A.id < B.id ? `${A.id}|${B.id}` : `${B.id}|${A.id}`;
+    const rel = (sim.realmRelations![key] ??= { opinion: 0, memory: 0, pacts: [] });
+    B.realm!.family = [{ name: 'Little', house: B.realm!.ruler.house, female: true, born: sim.day - 3 * DAYS_PER_YEAR }];
+    const pact: RealmRelation['pacts'][number] = { kind: 'peace', since: sim.day };
+    rel.pacts.push(pact);
+    expect(sendWard(c, B, A, pact)).toBe(true);
+    expect(pact.ward?.name).toBe('Little');
+    expect(B.realm!.family!.some((k) => k.name === 'Little')).toBe(false);
+    expect(sim.events.some((e) => /to be raised at the court of/.test(e.text))).toBe(true);
+    // Against a realm holding its ward, war is far less likely (the strong realm's child held by the weak).
+    for (const t of sim.settlements.filter((q) => q.clan === B.id)) t.claimedBy = [A.id];
+    const free = warOutlook(c, A, B)!;
+    expect(free.chance).toBeGreaterThan(0);
+    const other: RealmRelation['pacts'][number] = { kind: 'trade', since: sim.day, ward: { name: 'Hostage', house: A.realm!.ruler.house, female: false, born: sim.day, from: A.id, since: sim.day } };
+    rel.pacts.push(other);
+    expect(warOutlook(c, A, B)!.chance).toBeCloseTo(free.chance * 0.25, 6);
+    rel.pacts = rel.pacts.filter((q) => q !== other);
+    // It strikes anyway, at a host that thinks ill of it: the ward is put to death.
+    rel.opinion = -0.5;
+    noteAttack(sim, lib, (text) => sim.events.push({ day: sim.day, text }), B.id, A.id);
+    expect(pact.ward).toBeUndefined();
+    expect(sim.events.some((e) => /has been put to death/.test(e.text))).toBe(true);
+    expect(rel.memory).toBeLessThan(-0.4);
+  });
+
+  it('sends a ward home grown and fond of its hosts; on the throne, it holds them dear', () => {
+    const { sim, c, A, B } = setup(723);
+    const key = A.id < B.id ? `${A.id}|${B.id}` : `${B.id}|${A.id}`;
+    const rel = (sim.realmRelations![key] ??= { opinion: 0.3, memory: 0, pacts: [] });
+    const pact: RealmRelation['pacts'][number] = { kind: 'peace', since: sim.day };
+    rel.pacts.push(pact);
+    pact.ward = { name: 'Grown', house: B.realm!.ruler.house, female: false, born: sim.day - 20 * DAYS_PER_YEAR, from: B.id, since: sim.day - 6 * DAYS_PER_YEAR };
+    B.realm!.ruler.born = sim.day - 30 * DAYS_PER_YEAR;
+    politicsYear(c);
+    const back = B.realm!.family!.find((k) => k.name === 'Grown');
+    expect(back?.fondOf).toBe(A.id);
+    expect(sim.events.some((e) => /has come home/.test(e.text))).toBe(true);
+    // The old ruler dies; the ward, the eldest, takes the throne and holds its hosts dear.
+    B.realm!.family = [back!];
+    B.realm!.ruler.born = sim.day - 69 * DAYS_PER_YEAR;
+    const mem = rel.memory;
+    for (let y = 0; y < 60 && B.realm!.ruler.name !== 'Grown'; y++) {
+      B.realm!.family = (B.realm!.family ?? []).filter((k) => k.name === 'Grown');
+      if (!B.realm!.family.length) B.realm!.family = [back!];
+      politicsYear(c);
+    }
+    expect(B.realm!.ruler.name).toBe('Grown');
+    {
+      expect(sim.events.some((e) => /raised as a ward at the court of/.test(e.text))).toBe(true);
+      expect(rel.memory).toBeGreaterThan(mem);
+    }
+  });
+
+  it('presses a claim by marriage when the moment is right: a child on the other throne, itself far the greater', () => {
+    const { sim, c, A, B } = setup(725);
+    const key = A.id < B.id ? `${A.id}|${B.id}` : `${B.id}|${A.id}`;
+    const rel = (sim.realmRelations![key] ??= { opinion: 0, memory: 0, pacts: [] });
+    for (const x of [A, B]) x.realm!.gov = 'feudal-kingdom';
+    rel.pacts.push({ kind: 'marriage', since: sim.day });
+    for (let y = 0; y < 300 && !(B.realm!.claimants ?? []).some((q) => q.why === 'marriage'); y++) {
+      // A child keeps the throne (rulers here live on), and the realms stay cool.
+      B.realm!.ruler.born = sim.day - 5 * DAYS_PER_YEAR;
+      A.realm!.ruler.born = sim.day - 30 * DAYS_PER_YEAR;
+      rel.opinion = 0.1;
+      politicsYear(c);
+      sim.day += DAYS_PER_YEAR;
+    }
+    const q = (B.realm!.claimants ?? []).find((x) => x.why === 'marriage');
+    expect(q?.hostedBy).toBe(A.id);
+    expect(q?.house).toBe(A.realm!.ruler.house);
+    expect(hasPact(sim, A.id, B.id, 'marriage')).toBe(false);
+    expect(sim.events.some((e) => /to press a claim to its throne by marriage/.test(e.text))).toBe(true);
+    // A war for the throne is now on the table.
+    expect(warOutlook(c, A, B)?.reason).toBe('throne');
   });
 
   it('swallows a vassal bled white, and frees a long-loyal one', () => {

@@ -1867,7 +1867,7 @@ export function createPeoples(d: PeoplesDeps): Peoples {
       rels.length ? h('div', { class: 'econ-head' }, 'Relations with other realms') : null,
       rels.length
         ? h('ul', { class: 'econ-list' }, ...rels.slice(0, 10).map(({ oc, rel }) => h('li', {},
-            h('span', {}, h('span', { class: 'swatch', style: `background:${oc.colour}` }), realmName(L, oc), rel.pacts.length ? h('div', { class: 'muted' }, rel.pacts.map((p) => `${PACT_NAMES[p.kind]}${p.rate !== undefined ? ` ${Math.round(p.rate * 100)}%` : ''}${p.roads ? ' (shared roads and bridges)' : ''}`).join(' · ')) : null, (rel.hostileUntil ?? -1) > s.day ? h('div', { class: 'muted' }, 'Takes up a quarrel against it') : null),
+            h('span', {}, h('span', { class: 'swatch', style: `background:${oc.colour}` }), realmName(L, oc), rel.pacts.length ? h('div', { class: 'muted' }, rel.pacts.map((p) => `${PACT_NAMES[p.kind]}${p.rate !== undefined ? ` ${Math.round(p.rate * 100)}%` : ''}${p.roads ? ' (shared roads and bridges)' : ''}${p.ward ? ` (ward: ${p.ward.name}, of ${clanOf(p.ward.from) ? realmName(lib(), clanOf(p.ward.from)!) : 'a fallen realm'})` : ''}`).join(' · ')) : null, (rel.hostileUntil ?? -1) > s.day ? h('div', { class: 'muted' }, 'Takes up a quarrel against it') : null),
             h('span', { class: 'muted' }, `${opinionWord(rel.opinion)} (${rel.opinion >= 0 ? '+' : ''}${rel.opinion.toFixed(2)})`))))
         : null,
     ];
@@ -2512,7 +2512,7 @@ export function createPeoples(d: PeoplesDeps): Peoples {
         treaties.length
           ? h('ul', { class: 'treaty-list small' }, ...treaties.map(({ A, B, rel }) => h('li', {},
               h('div', {}, h('span', { class: 'swatch', style: `background:${A.colour}` }), realmName(L, A), ' & ', h('span', { class: 'swatch', style: `background:${B.colour}` }), realmName(L, B)),
-              h('div', { class: 'muted' }, rel.pacts.map((p) => `${PACT_NAMES[p.kind]}${p.roads ? ' (shared roads and bridges)' : ''} since Y${yearOf(p.since)}`).join(' · ')))))
+              h('div', { class: 'muted' }, rel.pacts.map((p) => `${PACT_NAMES[p.kind]}${p.roads ? ' (shared roads and bridges)' : ''}${p.ward ? ` (ward: ${p.ward.name}, of ${clanOf(p.ward.from) ? realmName(lib(), clanOf(p.ward.from)!) : 'a fallen realm'})` : ''} since Y${yearOf(p.since)}`).join(' · ')))))
           : h('p', { class: 'muted small' }, 'No treaties yet.'),
         s.spies?.length ? h('p', { class: 'small' }, `${s.spies.length} spy${s.spies.length === 1 ? '' : 'ies'} abroad (dark dots on the map).`) : null,
       );

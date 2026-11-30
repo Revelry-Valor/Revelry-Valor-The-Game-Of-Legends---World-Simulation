@@ -9,7 +9,7 @@ import { isFood } from './economy';
 import { baseWorth, spareAll } from './trade';
 import { realmFaith } from './faith';
 import { govOf, realmName, rulerTitle, tribalRule, type NationContext } from './nations';
-import { hasPact, noteAttack, relationOf } from './politics';
+import { hasPact, noteAttack, relationOf, sendWard } from './politics';
 import type { Army, Battle, BattleReport, Clan, Hero, RealmRelation, Settlement, SimState, Units, War, WarReason } from './state';
 import { fight, kindName, total, UNIT_KINDS, type Ground, type Side } from './battle';
 import { DAYS_PER_MONTH, DAYS_PER_YEAR, northernSummer } from './state';
@@ -363,6 +363,8 @@ export function warOutlook(c: WarContext, A: Clan, B: Clan): { reason: WarReason
   if (odds < 0.8) return { ...r, odds, chance: 0 };
   let p = 0.03 * cultureFx(sim, A.culture).war * Math.min(2, odds - 0.6) * REASON_WEIGHT[r.reason] * (1 - 0.6 * (rel?.opinion ?? 0));
   if (hasPact(sim, A.id, B.id, 'peace') || hasPact(sim, A.id, B.id, 'defence') || hasPact(sim, A.id, B.id, 'marriage')) p *= 0.15;
+  // A child of its own held at their court as a ward: it thinks hard before striking.
+  if (rel?.pacts.some((q) => q.ward?.from === A.id)) p *= 0.25;
   const pacifist = realmFaith(sim, A)?.tenets.find((t) => t.id === 'pacifism');
   if (pacifist) p *= pacifist.level >= 1 ? 0.05 : 0.3;
   return { ...r, odds, chance: Math.max(0, p) };
@@ -482,9 +484,11 @@ export function tributeYear(c: WarContext): void {
     }
     if (!threat || c.rand() >= 0.08) continue;
     const rel = relation(sim, W.id, threat.id);
-    rel.pacts.push({ kind: 'tributary', since: sim.day, overlord: threat.id, rate: TRIBUTE_START });
+    const pact: RealmRelation['pacts'][number] = { kind: 'tributary', since: sim.day, overlord: threat.id, rate: TRIBUTE_START };
+    rel.pacts.push(pact);
     rel.memory = Math.min(1, rel.memory + 0.05);
     c.log(`Fearing the might of ${realmName(lib, threat)}, ${realmName(lib, W)} has offered it tribute for peace.`, home.x, home.y);
+    if (c.rand() < 0.5) sendWard(c, W, threat, pact);
   }
 }
 
@@ -1056,7 +1060,10 @@ export function conquer(c: WarContext, war: War, V: Clan, L: Clan, force?: Fate)
   const cap = capitalOf(sim, L);
   if (fate === 'vassal') {
     for (const st of lt) if (st.occupied?.war === war.id) delete st.occupied;
-    relation(sim, V.id, L.id).pacts = [{ kind: 'vassal', since: sim.day, overlord: V.id, rate: TRIBUTE_START }];
+    const pact: RealmRelation['pacts'][number] = { kind: 'vassal', since: sim.day, overlord: V.id, rate: TRIBUTE_START };
+    relation(sim, V.id, L.id).pacts = [pact];
+    // A child of the vassal's house raised at the overlord's court, as a guarantee.
+    if (c.rand() < 0.6) sendWard(c, L, V, pact);
     c.log(`${was} has bowed to ${by}: ${rulerTitleOf(lib, L)} ${ruler.name} keeps the throne as its vassal, paying tribute and following it to war.`, cap?.x, cap?.y);
     return `${was} becomes its vassal`;
   }
@@ -1126,12 +1133,24 @@ function makePeace(c: WarContext, war: War, winner: 'attackers' | 'defenders' | 
     // A throne: the winner's claimant takes it.
     if (winner === 'attackers' && war.reason === 'throne' && D?.realm) {
       const q = (D.realm.claimants ?? []).find((x) => x.house === war.goalHouse);
-      if (q) {
+      const host = q?.hostedBy !== undefined ? sim.clans.find((x) => x.id === q.hostedBy) : undefined;
+      if (q && q.why === 'marriage' && host?.realm && host.realm.ruler.name === q.name && host.realm.ruler.house === q.house) {
+        // A claim by marriage won for its own ruler: one ruler of both, the two become one realm.
+        const was = realmName(lib, D);
+        absorb(c, D, host);
+        terms.push(`${was} passes by marriage to ${rulerTitleOf(lib, host)} ${q.name}: the two are one realm`);
+      } else if (q) {
         D.realm.ruler = { name: q.name, house: q.house, female: q.female, born: q.born, since: sim.day };
         D.realm.claimants = D.realm.claimants!.filter((x) => x !== q);
         D.realm.family = [];
         D.realm.reigns++;
-        terms.push(`${q.name} of the house of ${q.house} ${q.why === 'exile' ? 'returns from exile to' : 'takes'} the throne of ${realmName(lib, D)}`);
+        terms.push(`${q.name} of the house of ${q.house} ${q.why === 'exile' ? 'returns from exile to' : 'takes'} the throne of ${realmName(lib, D)}${q.why === 'marriage' ? ' by marriage' : ''}`);
+        // Kin now rule both: the marriage alliance is made again, and warmly.
+        if (q.why === 'marriage' && host) {
+          const r = relation(sim, host.id, D.id);
+          if (!r.pacts.some((x) => x.kind === 'marriage')) r.pacts.push({ kind: 'marriage', since: sim.day });
+          r.memory = Math.min(1, r.memory + 0.3);
+        }
       }
     }
     // Payment, when little land changed hands.

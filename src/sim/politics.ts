@@ -90,6 +90,18 @@ export function noteAttack(sim: SimState, lib: NationContext['lib'], log: Nation
   const recent = (r: RealmRelation | undefined, by: number) => !!r?.lastAttack && r.lastAttack.by === by && sim.day - r.lastAttack.day < 2 * DAYS_PER_YEAR;
   // Fighting ends a trade agreement; breaking a promise of peace (peace, defence, marriage) is a betrayal unless justified.
   rel.pacts = rel.pacts.filter((p) => p.kind !== 'trade');
+  // A ward of the attacker's held at the defender's court pays for it: put to death where the host
+  // thinks ill of the attacker (or is a warlike people), else sent home in disgrace.
+  for (const p of rel.pacts) {
+    const w = p.ward;
+    if (!w || w.from !== att) continue;
+    delete p.ward;
+    const harsh = rel.opinion < -0.2 || cultureOf(sim, D.culture)?.ethos === 'Warlike';
+    if (harsh) {
+      rel.memory = Math.max(-1, rel.memory - 0.5);
+      log(`${realmName(lib, A)} attacked ${realmName(lib, D)} though its ${w.female ? 'daughter' : 'son'} ${w.name} was a ward at their court: ${w.name} has been put to death.`);
+    } else log(`${realmName(lib, D)} sent ${w.name}, a ward of ${realmName(lib, A)}, home in disgrace when ${realmName(lib, A)} attacked.`);
+  }
   const kept = rel.pacts.filter((p) => p.kind === 'peace' || p.kind === 'defence' || p.kind === 'marriage' || p.kind === 'vassal' || p.kind === 'tributary');
   if (kept.length) {
     // Justified: the other struck first, or struck one of our defensive allies.
@@ -149,6 +161,13 @@ function succeed(c: PoliticsContext, clan: Clan, realm: Realm, g: Government | u
       for (const k of grown) if (k !== heir && c.rand() < press) (realm.claimants ??= []).push({ ...k, why: 'heir', backing: 0.15 + 0.2 * c.rand(), since: sim.day });
       next = rulerFrom(c, heir);
       how = `${heir.female ? 'daughter' : 'son'} of ${old.name}`;
+      // Raised as a ward at another court: the new ruler holds it dear.
+      const fond = heir.fondOf !== undefined ? sim.clans.find((q) => q.id === heir!.fondOf) : undefined;
+      if (fond && fond !== clan) {
+        const r = relation(sim, clan.id, fond.id);
+        r.memory = Math.min(1, r.memory + 0.3);
+        how += `, raised as a ward at the court of ${realmName(lib, fond)}, which ${heir.female ? 'she' : 'he'} holds dear`;
+      }
     } else {
       // No children: a claimant of the line, or by marriage another realm's ruler, or a new house.
       const line = (realm.claimants ?? []).filter((q) => q.house === old.house).sort((a, b) => b.backing - a.backing)[0];
@@ -162,6 +181,12 @@ function succeed(c: PoliticsContext, clan: Clan, realm: Realm, g: Government | u
           union(c, clan, wed);
           c.log(`The line of ${old.house} has ended: by marriage, ${realmName(lib, wed)} inherits ${realmName(lib, clan)}, and the two are now one realm under ${rulerTitle(lib, wed)} ${wed.realm!.ruler.name}.`, at?.x, at?.y);
           return false;
+        }
+        // Its kin by marriage claim the throne (to be pressed, by war if need be).
+        const q = wed ? marriageClaimant(c, wed) : null;
+        if (q) {
+          (realm.claimants ??= []).push(q);
+          c.log(`${realmName(lib, wed!)} claims the throne of ${realmName(lib, clan)} by marriage, for ${q.name} of the house of ${q.house}.`, at?.x, at?.y);
         }
         how = `the line of ${old.house} having ended`;
       }
@@ -197,6 +222,107 @@ function union(c: PoliticsContext, from: Clan, into: Clan): void {
   into.techs = [...new Set([...(into.techs ?? []), ...(from.techs ?? [])])];
   sim.clans = sim.clans.filter((q) => q !== from);
   for (const k of Object.keys(sim.realmRelations ?? {})) if (k.split('|').includes(String(from.id))) delete sim.realmRelations![k];
+}
+
+// ---------------------------------------------------------------------------------------------
+// Wards and marriage claims (REDESIGN.md 8.5, family and people)
+
+/**
+ * A ward sent: the youngest child of the giver's ruling family not yet grown goes to be raised at
+ * the taker's court as a guarantee of their treaty (it leaves the line of succession while it is
+ * away). Returns whether one was sent.
+ */
+export function sendWard(c: NationContext, giver: Clan, taker: Clan, pact: Pact): boolean {
+  const realm = giver.realm;
+  if (!realm || pact.ward) return false;
+  const life = c.lifespan(giver.race);
+  const young = (realm.family ?? []).filter((k) => k.house === realm.ruler.house && (c.sim.day - k.born) / DAYS_PER_YEAR < Math.max(14, 0.2 * life)).sort((a, b) => b.born - a.born)[0];
+  if (!young) return false;
+  realm.family = realm.family!.filter((k) => k !== young);
+  pact.ward = { ...young, from: giver.id, since: c.sim.day };
+  const at = c.sim.settlements.find((s) => s.id === taker.realm?.capital);
+  c.log(`${realmName(c.lib, giver)} has sent ${young.name}, ${young.female ? 'daughter' : 'son'} of ${rulerTitle(c.lib, giver)} ${realm.ruler.name}, to be raised at the court of ${realmName(c.lib, taker)}: a ward and a guarantee.`, at?.x, at?.y);
+  return true;
+}
+/** Who is the weaker of two realms (by their towns' people), to send the ward. */
+function weakerOf(sim: SimState, a: Clan, b: Clan): [Clan, Clan] {
+  const pop = (q: Clan) => sim.settlements.reduce((n, s) => n + (!s.ruined && s.clan === q.id ? s.pop : 0), 0);
+  return pop(a) <= pop(b) ? [a, b] : [b, a];
+}
+
+/** Once a year: wards grow up (going home fond of the court that raised them) or die; and grown ones come home. */
+function wardsYear(c: PoliticsContext): void {
+  const { sim, lib } = c;
+  for (const [k, rel] of Object.entries(sim.realmRelations ?? {})) {
+    for (const p of rel.pacts) {
+      const w = p.ward;
+      if (!w) continue;
+      const [a, b] = k.split('|').map(Number);
+      const home = sim.clans.find((q) => q.id === w.from);
+      const host = sim.clans.find((q) => q.id === (w.from === a ? b : a));
+      if (!home || !host) {
+        delete p.ward;
+        continue;
+      }
+      const life = c.lifespan(home.race);
+      const age = (sim.day - w.born) / DAYS_PER_YEAR;
+      // (Children die as children do.)
+      if (c.rand() < (age / life < 0.1 ? 0.01 : 0.005)) {
+        delete p.ward;
+        rel.memory = Math.max(-1, rel.memory - 0.05);
+        continue;
+      }
+      // Grown, and held a few years: home again, fond of the court that raised them.
+      if (age >= Math.max(14, 0.2 * life) && sim.day - w.since >= 4 * DAYS_PER_YEAR) {
+        delete p.ward;
+        const back: Royal = { name: w.name, house: w.house, female: w.female, born: w.born, fondOf: host.id };
+        if (home.realm && home.realm.ruler.house === w.house) (home.realm.family ??= []).push(back);
+        rel.memory = Math.min(1, rel.memory + 0.15);
+        const at = sim.settlements.find((s) => s.id === home.realm?.capital);
+        c.log(`${w.name}, raised as a ward at the court of ${realmName(lib, host)}, has come home to ${realmName(lib, home)} grown, and fond of those who raised ${w.female ? 'her' : 'him'}.`, at?.x, at?.y);
+      }
+    }
+  }
+}
+
+/** A realm's claimant by marriage to another's throne: a grown child of its ruling family, else its ruler. */
+function marriageClaimant(c: NationContext, wed: Clan): Claimant | null {
+  const r = wed.realm;
+  if (!r) return null;
+  const grown = (r.family ?? []).filter((k) => k.house === r.ruler.house && (c.sim.day - k.born) / DAYS_PER_YEAR >= Math.max(14, 0.2 * c.lifespan(wed.race))).sort((a, b) => a.born - b.born)[0];
+  const who: Royal = grown ?? r.ruler;
+  return { name: who.name, house: who.house, female: who.female, born: who.born, why: 'marriage', hostedBy: wed.id, backing: 0.3, since: c.sim.day };
+}
+
+/**
+ * A married realm presses its claim when the moment is right: the other's throne held by a child
+ * or torn by rival claims, itself far the greater, and its ambition outweighing the bond. It sets
+ * the marriage alliance aside (no betrayal), and its claimant may then be put on the throne by war.
+ */
+function assertMarriageClaims(c: PoliticsContext): void {
+  const { sim, lib } = c;
+  const pop = (q: Clan) => sim.settlements.reduce((n, s) => n + (!s.ruined && s.clan === q.id ? s.pop : 0), 0);
+  for (const [k, rel] of Object.entries(sim.realmRelations ?? {})) {
+    if (!rel.pacts.some((p) => p.kind === 'marriage')) continue;
+    const [a, b] = k.split('|').map(Number);
+    for (const [ai, bi] of [[a, b], [b, a]]) {
+      const A = sim.clans.find((q) => q.id === ai);
+      const B = sim.clans.find((q) => q.id === bi);
+      if (!A?.realm || !B?.realm || !hereditary(govOf(lib, A.realm.gov)) || !hereditary(govOf(lib, B.realm.gov))) continue;
+      if ((B.realm.claimants ?? []).some((q) => q.why === 'marriage' && q.hostedBy === A.id)) continue;
+      const childOnThrone = (sim.day - B.realm.ruler.born) / DAYS_PER_YEAR < Math.max(14, 0.2 * c.lifespan(B.race));
+      const torn = (B.realm.claimants ?? []).some((q) => q.backing >= 0.3);
+      if (!(childOnThrone || torn) || pop(A) < 1.5 * Math.max(1, pop(B)) || rel.opinion >= 0.3 || c.rand() >= 0.06) continue;
+      const q = marriageClaimant(c, A);
+      if (!q) continue;
+      rel.pacts = rel.pacts.filter((p) => p.kind !== 'marriage');
+      rel.memory = Math.max(-1, rel.memory - 0.1);
+      (B.realm.claimants ??= []).push(q);
+      const at = sim.settlements.find((s) => s.id === B.realm!.capital);
+      c.log(`${realmName(lib, A)} sets aside its marriage alliance with ${realmName(lib, B)} to press a claim to its throne by marriage, for ${q.name} of the house of ${q.house}${childOnThrone ? ', with a child on that throne' : ', while rivals tear at it'}.`, at?.x, at?.y);
+      break;
+    }
+  }
 }
 
 function familyYear(c: PoliticsContext, clan: Clan, realm: Realm, g: Government | undefined, at: { x: number; y: number } | undefined): boolean {
@@ -440,8 +566,14 @@ function diplomacyYear(c: PoliticsContext): [number, number][] {
       return !!cap && (knows(lib, cap, 'roads') || knows(lib, cap, 'wheel'));
     });
     const add = (kind: Pact['kind'], roadsTerm = false) => {
-      rel.pacts.push({ kind, since: sim.day, ...(roadsTerm ? { roads: true } : {}) });
+      const pact: Pact = { kind, since: sim.day, ...(roadsTerm ? { roads: true } : {}) };
+      rel.pacts.push(pact);
       c.log(`${name(A)} and ${name(B)} made a ${PACT_NAMES[kind].toLowerCase()}${roadsTerm ? ', with shared roads and bridges between their capitals' : ''}.`, at?.x, at?.y);
+      // A promise of peace may be sealed with a ward from the weaker (settled realms with royal families).
+      if ((kind === 'peace' || kind === 'defence') && settled && c.rand() < 0.3) {
+        const [giver, taker] = weakerOf(sim, A, B);
+        sendWard(c, giver, taker, pact);
+      }
     };
     if (!has('peace') && rel.opinion >= 0.1 && c.rand() < 0.25) add('peace');
     else if (!has('trade') && rel.opinion >= 0.05 && tradeTies(sim, A.id, B.id) && c.rand() < 0.3) add('trade', canRoads && c.rand() < 0.5);
@@ -566,6 +698,8 @@ export function politicsYear(c: PoliticsContext): { pactRoads: [number, number][
     if (!familyYear(c, clan, realm, g, at)) continue;
     factionsYear(c, clan, realm);
   }
+  wardsYear(c);
+  assertMarriageClaims(c);
   const pactRoads = diplomacyYear(c);
   sendSpies(c, contacts(c));
   return { pactRoads };
