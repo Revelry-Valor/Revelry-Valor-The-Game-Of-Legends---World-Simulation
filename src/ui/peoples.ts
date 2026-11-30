@@ -28,7 +28,7 @@ import type { Army, Battle, Clan, LiveCulture, LiveFaith, LiveLanguage, RealmRel
 import type { Pop } from '../sim/pops';
 import { kindName, total, UNIT_KINDS } from '../sim/battle';
 import { govOf, preferredGov, realmName, rulerTitle } from '../sim/nations';
-import { opinionWord, PACT_NAMES, relationOf } from '../sim/politics';
+import { opinionText, opinionWord, PACT_NAMES, relationOf } from '../sim/politics';
 import { faithColour, faithOf, ORGANIZATION_WORDS, realmFaith } from '../sim/faith';
 import { activeWars, overlordOf, REASON_WORDS, sideOf, tributariesOf, tributeLordOf, TRIBUTE_CRUSHING, vassalsOf, WALL_NAMES, wallLevel, warOutlook, type WarContext } from '../sim/wars';
 import { cultureFx } from '../sim/culture';
@@ -1876,7 +1876,7 @@ export function createPeoples(d: PeoplesDeps): Peoples {
       rels.length
         ? h('ul', { class: 'econ-list' }, ...rels.slice(0, 10).map(({ oc, rel }) => h('li', {},
             h('span', {}, h('span', { class: 'swatch', style: `background:${oc.colour}` }), realmName(L, oc), relText(rel) ? h('div', { class: 'muted' }, relText(rel)) : null, (rel.hostileUntil ?? -1) > s.day ? h('div', { class: 'muted' }, 'Takes up a quarrel against it') : null),
-            h('span', { class: 'muted' }, `${opinionWord(rel.opinion)} (${rel.opinion >= 0 ? '+' : ''}${rel.opinion.toFixed(2)})`))))
+            h('span', { class: 'muted', title: 'Opinion, from −100 (hatred) to +100 (fast friends); 0 is no dealings at all' }, `${opinionWord(rel.opinion)} (${opinionText(rel.opinion)})${rel.heard ? ', by report' : ''}`))))
         : null,
     ];
   };

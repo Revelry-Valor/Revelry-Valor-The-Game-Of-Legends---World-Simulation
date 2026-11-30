@@ -13,7 +13,7 @@ import { DAYS_PER_YEAR, dateText, type Clan, type Hero, type RealmRelation, type
 import { fight, total, type Ground, type Side } from '../src/sim/battle';
 import { borderMap } from '../src/ui/borders';
 import { ensureRealm, nationsYear, type NationContext } from '../src/sim/nations';
-import { hasPact, noteAttack, politicsYear, relationOf, sendWard, spiesDay, tradeFactor, type PoliticsContext } from '../src/sim/politics';
+import { hasPact, noteAttack, opinionText, politicsYear, relationOf, sendWard, spiesDay, tradeFactor, type PoliticsContext } from '../src/sim/politics';
 import { waysYear } from '../src/sim/ways';
 import { findWay } from '../src/sim/roads';
 import { armiesDay, conquer, declareWar, embargoed, embargoGiftsYear, overlordOf, raiseArmy, tributeLordOf, tributeWanted, tributeYear, TRIBUTE_CRUSHING, wallLevel, warOutlook, warsMonth, warsYear, type WarContext } from '../src/sim/wars';
@@ -1521,6 +1521,39 @@ describe('sieges, occupation and conquest', () => {
     expect(bows()?.how ?? 'discover').toBe('discover');
     rel.pacts.push({ kind: 'defence', since: sim.day });
     expect(bows()?.how).toBe('learn');
+  });
+
+  it('keeps opinions between far realms that have dealt with each other, and spreads word of a bad realm to those that never met it', () => {
+    const { sim, c, a, A, B } = setup(751);
+    // A third realm far off (well beyond contact), that knows A a little.
+    const C = c.newClan(A);
+    C.realm!.gov = 'feudal-kingdom';
+    const ct = town(sim, a, 1500, 0, 800);
+    ct.clan = C.id;
+    C.realm!.capital = ct.id;
+    const k = (x: number, y: number) => (x < y ? `${x}|${y}` : `${y}|${x}`);
+    // A has old dealings with C (far off) and hates B, its neighbour, who has broken treaties.
+    sim.realmRelations![k(A.id, C.id)] = { opinion: 0.1, memory: 0.1, pacts: [] };
+    sim.realmRelations![k(A.id, B.id)] = { opinion: -0.9, memory: -1, pacts: [] };
+    B.realm!.betrayals = 2;
+    expect(relationOf(sim, C.id, B.id)).toBeUndefined();
+    for (let y = 0; y < 25; y++) {
+      sim.realmRelations![k(A.id, B.id)].memory = -1;
+      sim.realmRelations![k(A.id, C.id)].memory = Math.max(0.1, sim.realmRelations![k(A.id, C.id)].memory);
+      politicsYear(c);
+    }
+    // A and C, far apart, still think of each other (their dealings).
+    expect(relationOf(sim, A.id, C.id)).toBeDefined();
+    expect(relationOf(sim, A.id, C.id)!.heard).toBeUndefined();
+    // C has heard of B, ill: by report.
+    const cb = relationOf(sim, C.id, B.id)!;
+    expect(cb.heard).toBe(true);
+    expect(cb.opinion).toBeLessThan(-0.1);
+    expect(cb.pacts).toEqual([]);
+    // Shown from −100 to +100.
+    expect(opinionText(0.456)).toBe('+46');
+    expect(opinionText(-1)).toBe('-100');
+    expect(opinionText(0)).toBe('0');
   });
 
   it('swallows a vassal bled white, and frees a long-loyal one', () => {

@@ -54,6 +54,11 @@ function relation(sim: SimState, a: number, b: number): RealmRelation {
   return (rel[key(a, b)] ??= { opinion: 0, memory: 0, pacts: [] });
 }
 export const hasPact = (sim: SimState, a: number, b: number, kind?: Pact['kind']) => !!relationOf(sim, a, b)?.pacts.some((p) => !kind || p.kind === kind);
+/** Opinion as shown: from −100 (hatred) to +100 (fast friends), 0 being no dealings at all (kept within as −1 … 1). */
+export const opinionText = (v: number) => {
+  const n = Math.round(v * 100);
+  return `${n > 0 ? '+' : ''}${n}`;
+};
 export const opinionWord = (v: number) => (v >= 0.5 ? 'friends' : v >= 0.2 ? 'cordial' : v > -0.2 ? 'neutral' : v > -0.5 ? 'cold' : 'hostile');
 export const PACT_NAMES: Record<Pact['kind'], string> = { peace: 'Non-aggression pact', defence: 'Defensive pact', trade: 'Trade agreement', marriage: 'Royal marriage', vassal: 'Vassalage', tributary: 'Tribute', knowledge: 'Knowledge exchange' };
 
@@ -541,32 +546,110 @@ const PACT_OPINION: Record<Pact['kind'], number> = { peace: 0.05, trade: 0.1, de
 /** Tribute past a tenth breeds resentment: the heavier, the more. */
 const tributeBite = (p: Pact) => (p.kind === 'vassal' || p.kind === 'tributary' ? -1.2 * Math.max(0, (p.rate ?? 0.1) - 0.1) : 0);
 
+/** Weight of what a realm hears of another, against what it would think of it if it knew it: ill report, and good. */
+export const HEARD_ILL = 0.5;
+export const HEARD_GOOD = 0.25;
+/**
+ * Word of mouth between realms that have never met: each pair hears of each other through the realms
+ * either knows (in contact or having dealt with it) that know the other: the average of what those
+ * think of it, weighted half for ill report and a quarter for good, less a tenth for every treaty
+ * either has broken. Such an opinion moves a fifth of the way a year, and is marked as by report.
+ */
+function hearsay(sim: SimState, knownPairs: Set<string>): void {
+  const rels = sim.realmRelations ?? {};
+  // Who each realm knows, and what it thinks of them.
+  const views = new Map<number, Map<number, number>>();
+  for (const k of knownPairs) {
+    const rel = rels[k];
+    if (!rel) continue;
+    const [a, b] = k.split('|').map(Number);
+    (views.get(a) ?? views.set(a, new Map()).get(a)!).set(b, rel.opinion);
+    (views.get(b) ?? views.set(b, new Map()).get(b)!).set(a, rel.opinion);
+  }
+  const ids = sim.clans.filter((q) => q.realm).map((q) => q.id);
+  for (let i = 0; i < ids.length; i++) for (let j = i + 1; j < ids.length; j++) {
+    const x = ids[i];
+    const y = ids[j];
+    const k = key(x, y);
+    if (knownPairs.has(k)) continue;
+    // What x's acquaintances say of y, and y's of x.
+    let sum = 0;
+    let n = 0;
+    for (const [z, op] of views.get(y) ?? []) if (z !== x && views.get(x)?.has(z)) {
+      sum += op;
+      n++;
+    }
+    for (const [z, op] of views.get(x) ?? []) if (z !== y && views.get(y)?.has(z)) {
+      sum += op;
+      n++;
+    }
+    const X = sim.clans.find((q) => q.id === x);
+    const Y = sim.clans.find((q) => q.id === y);
+    const broken = (X?.realm?.betrayals ?? 0) + (Y?.realm?.betrayals ?? 0);
+    if (!n && !broken) continue;
+    const said = n ? sum / n : 0;
+    const target = clamp(said * (said < 0 ? HEARD_ILL : HEARD_GOOD) - 0.1 * broken, -1, 1);
+    const rel = rels[k];
+    if (!rel && Math.abs(target) < 0.02) continue;
+    const r = relation(sim, x, y);
+    r.heard = true;
+    r.opinion += (target - r.opinion) * 0.2;
+  }
+}
+
 function diplomacyYear(c: PoliticsContext): [number, number][] {
   const { sim, lib } = c;
   const pairs = contacts(c);
   const inContact = new Set(pairs.map(([a, b]) => key(a.id, b.id)));
-  // Opinion drifts toward what culture, memory and treaties make it; memories fade (grudges slower).
-  for (const [k, rel] of Object.entries(sim.realmRelations ?? {})) {
-    const [a, b] = k.split('|').map(Number);
-    const A = sim.clans.find((q) => q.id === a);
-    const B = sim.clans.find((q) => q.id === b);
-    if (!A || !B) {
-      delete sim.realmRelations![k];
-      continue;
-    }
-    if (!inContact.has(k) && !rel.pacts.length && Math.abs(rel.memory) < 0.05) {
-      delete sim.realmRelations![k];
-      continue;
+  const byId = new Map(sim.clans.map((q) => [q.id, q]));
+  // Who has dealt with whom (however far apart now): treaties, deeds remembered, an embargo, a gift
+  // in the last ten years, a war or an attack, or trade between their towns.
+  const tradePairs = new Set<string>();
+  {
+    const clanOfSt = new Map(sim.settlements.map((st) => [st.id, st.clan]));
+    for (const r of sim.routes) {
+      const x = clanOfSt.get(r.a);
+      const y = clanOfSt.get(r.b);
+      if (x !== undefined && y !== undefined && x !== y) tradePairs.add(key(x, y));
     }
   }
-  for (const [A, B] of pairs) {
+  const warPairs = new Set<string>();
+  for (const w of sim.wars ?? []) if (w.ended === undefined) for (const x of w.attackers) for (const y of w.defenders) warPairs.add(key(x, y));
+  const dealt = (k: string, rel: RealmRelation) =>
+    rel.pacts.length > 0 || Math.abs(rel.memory) >= 0.02 || !!rel.embargo || (!!rel.lastGift && sim.day - rel.lastGift.day < 10 * DAYS_PER_YEAR) || (!!rel.lastAttack && sim.day - rel.lastAttack.day < 10 * DAYS_PER_YEAR) || tradePairs.has(k) || warPairs.has(k);
+  // Realms with no dealings and nothing heard sit at 0 (their relation goes).
+  for (const [k, rel] of Object.entries(sim.realmRelations ?? {})) {
+    const [a, b] = k.split('|').map(Number);
+    if (!byId.has(a) || !byId.has(b)) {
+      delete sim.realmRelations![k];
+      continue;
+    }
+    if (!inContact.has(k) && !dealt(k, rel) && !(rel.heard && Math.abs(rel.opinion) >= 0.02)) delete sim.realmRelations![k];
+  }
+  for (const k of tradePairs) {
+    const [a, b] = k.split('|').map(Number);
+    if (byId.has(a) && byId.has(b)) relation(sim, a, b);
+  }
+  // Opinion drifts toward what culture, memory and treaties make it, for realms in contact and for
+  // those that have dealt with each other however far apart; memories fade (grudges slower).
+  const known: [Clan, Clan][] = [...pairs];
+  for (const [k, rel] of Object.entries(sim.realmRelations ?? {})) {
+    if (inContact.has(k) || !dealt(k, rel)) continue;
+    const [a, b] = k.split('|').map(Number);
+    known.push([byId.get(a)!, byId.get(b)!]);
+  }
+  for (const [A, B] of known) {
     const rel = relation(sim, A.id, B.id);
+    delete rel.heard;
     const target = clamp(0.5 * acceptance(sim, A.culture, B.culture) + faithOpinion(sim, A, B) + rel.memory + rel.pacts.reduce((n, p) => n + PACT_OPINION[p.kind] + tributeBite(p), 0) - 0.1 * ((A.realm?.betrayals ?? 0) + (B.realm?.betrayals ?? 0)), -1, 1);
     rel.opinion += (target - rel.opinion) * 0.2;
     rel.memory *= rel.memory > 0 ? 0.93 : 0.92;
     rel.hits = 0;
   }
   for (const rel of Object.values(sim.realmRelations ?? {})) if (!rel.pacts.length) rel.memory *= 0.98;
+  // Word of mouth: realms that have never met hear of each other from those they know: what those
+  // think of the other (ill report carries twice as far as good), and every treaty it has broken.
+  hearsay(sim, new Set(known.map(([a, b]) => key(a.id, b.id))));
   // Treaties.
   const roads: [number, number][] = [];
   for (const [A, B] of pairs) {

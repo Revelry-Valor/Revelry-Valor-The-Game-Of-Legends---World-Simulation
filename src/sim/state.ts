@@ -198,6 +198,8 @@ export interface RealmRelation {
   truceUntil?: number;
   /** Trade cut off between them (REDESIGN.md 8.5, embargo): by which realm(s), and since when. */
   embargo?: { by: number[]; since: number };
+  /** They know each other only by report (word of mouth through realms both know): no dealings of their own. */
+  heard?: boolean;
   /** The last gift between them: who gave it, when, and its worth. */
   lastGift?: { by: number; day: number; worth: number };
 }
