@@ -160,9 +160,12 @@ export interface Claimant extends Royal {
 
 /** A treaty between two realms (REDESIGN.md 8.5). */
 export interface Pact {
-  kind: 'peace' | 'defence' | 'trade' | 'marriage' | 'vassal';
-  /** For vassalage: the overlord (the other is its vassal). */
+  kind: 'peace' | 'defence' | 'trade' | 'marriage' | 'vassal' | 'tributary';
+  /** For vassalage and tribute: the overlord (the other is its vassal or tributary). */
   overlord?: number;
+  /** Tribute: the share of what the payer can spare it pays each year (it starts at a tenth and follows the overlord's mood), and what it paid last year (worth). */
+  rate?: number;
+  paid?: number;
   since: number;
   /** Shared roads and bridges between the capitals, as a term (trade and defence pacts). */
   roads?: boolean;

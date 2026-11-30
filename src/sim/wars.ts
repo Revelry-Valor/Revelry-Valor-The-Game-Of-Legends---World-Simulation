@@ -4,8 +4,9 @@ import { nextWaypoint } from './routes';
 import { marchDay, stopMarch } from './march';
 import { landCell, PLANT_K } from './env';
 import { cultureFx, cultureOf } from './culture';
-import { noteBetween } from './cultureChange';
+import { acceptance, noteBetween } from './cultureChange';
 import { isFood } from './economy';
+import { baseWorth, spareAll } from './trade';
 import { realmFaith } from './faith';
 import { govOf, realmName, rulerTitle, tribalRule, type NationContext } from './nations';
 import { hasPact, noteAttack, relationOf } from './politics';
@@ -160,6 +161,26 @@ export function overlordOf(sim: SimState, clan: number): number | undefined {
   }
   return undefined;
 }
+/** The overlord a realm pays tribute to as a tributary (free otherwise), if any. */
+export function tributeLordOf(sim: SimState, clan: number): number | undefined {
+  for (const [k, rel] of Object.entries(sim.realmRelations ?? {})) {
+    const p = rel.pacts.find((q) => q.kind === 'tributary');
+    if (!p) continue;
+    const [a, b] = k.split('|').map(Number);
+    if ((a === clan || b === clan) && p.overlord !== clan) return p.overlord;
+  }
+  return undefined;
+}
+/** A realm's tributaries. */
+export function tributariesOf(sim: SimState, clan: number): number[] {
+  const out: number[] = [];
+  for (const [k, rel] of Object.entries(sim.realmRelations ?? {})) {
+    if (!rel.pacts.some((q) => q.kind === 'tributary' && q.overlord === clan)) continue;
+    const [a, b] = k.split('|').map(Number);
+    out.push(a === clan ? b : a);
+  }
+  return out;
+}
 /** A realm's vassals. */
 export function vassalsOf(sim: SimState, clan: number): number[] {
   const out: number[] = [];
@@ -230,7 +251,13 @@ function reasons(c: WarContext, A: Clan, B: Clan): { reason: WarReason; town?: S
     const bitter = (relationOf(sim, A.id, B.id)?.opinion ?? 0) < -0.3;
     return strong || bitter ? { reason: 'independence' } : null;
   }
-  if (overlordOf(sim, B.id) === A.id) return null;
+  if (tributeLordOf(sim, A.id) === B.id) {
+    // A tributary fights only to stop paying, when it can or when the tribute has grown past bearing.
+    const strong = potential(c, A) >= 0.8 * potential(c, B);
+    const bitter = (relationOf(sim, A.id, B.id)?.opinion ?? 0) < -0.4;
+    return strong || bitter ? { reason: 'independence' } : null;
+  }
+  if (overlordOf(sim, B.id) === A.id || tributeLordOf(sim, B.id) === A.id) return null;
   const fa = realmFaith(sim, A);
   const fb = realmFaith(sim, B);
   const holySite = fa && fa !== fb ? theirs.find((s) => fa.holySites.some((h) => c.dist(h.x, h.y, s.x, s.y) < 65)) : undefined;
@@ -342,20 +369,129 @@ export function warOutlook(c: WarContext, A: Clan, B: Clan): { reason: WarReason
 }
 
 /** Each year: settled realms at peace weigh going to war. */
-export function warsYear(c: WarContext): void {
+// ---- Tribute (REDESIGN.md 8.5, hierarchy: vassals and tributaries).
+
+/** Tribute starts at a tenth; it goes no lower or higher than these. */
+export const TRIBUTE_START = 0.1;
+export const TRIBUTE_MIN = 0.03;
+export const TRIBUTE_MAX = 0.6;
+/** From this share the tribute comes out of the payer's own food, not only what it spares. */
+export const TRIBUTE_CRUSHING = 0.25;
+/** How hard an overlord's people squeeze, by its culture's ethos. */
+const ETHOS_SQUEEZE: Record<string, number> = { Warlike: 1.25, Commercial: 1.15, Stoic: 1, Inventive: 1, Mystic: 0.95, Communal: 0.85, Spiritual: 0.85, Egalitarian: 0.8 };
+
+/**
+ * The tribute an overlord wants from a payer: a tenth to begin with; less from a people it thinks
+ * well of (its culture near its own, good deeds remembered), down to 3%; more from one that has
+ * long been trouble (wars, raids, risings and betrayals remembered, a culture it can't abide), up
+ * to three fifths, enough to starve it out; a warlike or grasping people squeezes harder.
+ */
+export function tributeWanted(sim: SimState, lord: Clan, payer: Clan): number {
+  const rel = relationOf(sim, lord.id, payer.id);
+  const memory = rel?.memory ?? 0;
+  const like = acceptance(sim, lord.culture, payer.culture);
+  // Grievance: bad memories count most; a culture it can't abide adds to it.
+  const grievance = Math.max(0, -memory) * 1.6 + Math.max(0, -like) * 0.4;
+  const goodwill = Math.max(0, memory) + Math.max(0, like - 0.3) * 0.3;
+  const squeeze = ETHOS_SQUEEZE[cultureOf(sim, lord.culture)?.ethos ?? ''] ?? 1;
+  const want = (TRIBUTE_START + 0.5 * Math.min(1, grievance) ** 1.3 - 0.1 * Math.min(1, goodwill)) * squeeze;
+  return clamp(want, TRIBUTE_MIN, TRIBUTE_MAX);
+}
+
+/** Once a year: tribute paid, its rate moving with the overlord's mood; tributaries offered, refused, released; the broken swallowed. */
+export function tributeYear(c: WarContext): void {
   const { sim, lib } = c;
-  // Vassals pay tribute: a tenth of their capital's stores.
-  for (const A of sim.clans) {
-    const lord = overlordOf(sim, A.id);
-    if (lord === undefined) continue;
-    const from = capitalOf(sim, A);
-    const to = capitalOf(sim, sim.clans.find((q) => q.id === lord));
-    if (!from?.economy || !to?.economy) continue;
-    for (const [id, v] of Object.entries(from.economy.stores)) {
-      from.economy.stores[id] = v * 0.9;
-      to.economy.stores[id] = (to.economy.stores[id] ?? 0) + v * 0.1;
+  const byId = new Map(sim.clans.map((q) => [q.id, q]));
+  for (const [k, rel] of Object.entries(sim.realmRelations ?? {})) {
+    for (const p of [...rel.pacts]) {
+      if (p.kind !== 'vassal' && p.kind !== 'tributary') continue;
+      const [a, b] = k.split('|').map(Number);
+      const lord = byId.get(p.overlord!);
+      const payer = byId.get(p.overlord === a ? b : a);
+      if (!lord || !payer || enemiesOf(sim, payer.id).has(lord.id)) continue;
+      const before = p.rate ?? TRIBUTE_START;
+      const want = tributeWanted(sim, lord, payer);
+      p.rate = before + (want - before) * 0.25;
+      const what = p.kind === 'vassal' ? 'vassal' : 'tributary';
+      const pct = (v: number) => `${Math.round(v * 100)}%`;
+      const at = capitalOf(sim, payer);
+      if (before < TRIBUTE_CRUSHING && p.rate >= TRIBUTE_CRUSHING) c.log(`${realmName(lib, lord)} has raised the tribute of its ${what} ${realmName(lib, payer)} to a crushing ${pct(p.rate)}: an old enemy, to be bled until it can trouble no one again.`, at?.x, at?.y);
+      else if (before >= 0.08 && p.rate < 0.08) c.log(`${realmName(lib, lord)} has eased the tribute of its loyal ${what} ${realmName(lib, payer)} to ${pct(p.rate)}.`, at?.x, at?.y);
+      // Paid: a share of what each of its towns can spare (goods and food); past a quarter, out of the food its people need.
+      const to = capitalOf(sim, lord);
+      let worth = 0;
+      if (to?.economy) for (const st of towns(sim, payer.id)) {
+        const e = st.economy;
+        if (!e || st.occupied) continue;
+        const need = Math.max(1, st.pop);
+        const spare = spareAll(c.env, st, need / Math.max(1, st.pop));
+        const take: Record<string, number> = {};
+        for (const [id, v] of Object.entries(spare)) take[id] = v * p.rate;
+        if (p.rate >= TRIBUTE_CRUSHING) for (const [id, v] of Object.entries(e.stores)) if (isFood(c.env, id)) take[id] = Math.max(take[id] ?? 0, v * p.rate);
+        for (const [id, v] of Object.entries(take)) {
+          if (!(v > 0)) continue;
+          const got = Math.min(e.stores[id] ?? 0, v);
+          e.stores[id] = (e.stores[id] ?? 0) - got;
+          to.economy.stores[id] = (to.economy.stores[id] ?? 0) + got;
+          worth += got * (e.prices?.[id] ?? baseWorth(c.env, id));
+        }
+      }
+      p.paid = Math.round(worth);
+      // Swallowed: a payer bled white (starving, far weaker, hated) is taken whole.
+      const pt = towns(sim, payer.id);
+      const fed = pt.length ? pt.reduce((n, s) => n + s.fed * s.pop, 0) / Math.max(1, pt.reduce((n, s) => n + s.pop, 0)) : 1;
+      if (p.rate >= 0.3 && fed < 0.85 && potential(c, payer) < 0.3 * potential(c, lord) && c.rand() < 0.3) {
+        const was = realmName(lib, payer);
+        const house = payer.realm?.ruler.house;
+        rel.pacts = rel.pacts.filter((q) => q !== p);
+        absorb(c, payer, lord);
+        c.log(`Starved and broken by years of tribute, ${was} is no more: ${realmName(lib, lord)} has taken its lands${house ? ` and set aside the house of ${house}` : ''}.`, at?.x, at?.y);
+        continue;
+      }
+      // A tributary grown strong stops paying.
+      if (p.kind === 'tributary' && potential(c, payer) >= 0.9 * potential(c, lord)) {
+        rel.pacts = rel.pacts.filter((q) => q !== p);
+        rel.memory = Math.max(-1, rel.memory - 0.15);
+        c.log(`${realmName(lib, payer)} has grown strong enough to refuse its tribute to ${realmName(lib, lord)}.`, at?.x, at?.y);
+        continue;
+      }
+      // Released: a long-loyal payer, well liked and lightly taxed, is let go (a tributary sooner).
+      const years = (sim.day - p.since) / DAYS_PER_YEAR;
+      if (p.rate < 0.06 && rel.opinion > 0.4 && years > (p.kind === 'tributary' ? 15 : 30) && c.rand() < 0.15) {
+        rel.pacts = rel.pacts.filter((q) => q !== p);
+        rel.memory = Math.min(1, rel.memory + 0.2);
+        c.log(`${realmName(lib, lord)} has released its faithful ${what} ${realmName(lib, payer)}: it rules itself again, a friend.`, at?.x, at?.y);
+      }
     }
   }
+  // Offered: a weak realm facing a far stronger neighbour that bears it ill will buys peace with tribute.
+  for (const W of sim.clans) {
+    if (!W.realm || overlordOf(sim, W.id) !== undefined || tributeLordOf(sim, W.id) !== undefined || vassalsOf(sim, W.id).length || tributariesOf(sim, W.id).length) continue;
+    const home = capitalOf(sim, W);
+    if (!home || enemiesOf(sim, W.id).size) continue;
+    const pw = potential(c, W);
+    let threat: Clan | null = null;
+    for (const S of sim.clans) {
+      if (S === W || !S.realm || overlordOf(sim, S.id) !== undefined || tributeLordOf(sim, S.id) !== undefined) continue;
+      const sc = capitalOf(sim, S);
+      if (!sc || c.dist(sc.x, sc.y, home.x, home.y) > 320) continue;
+      const rel = relationOf(sim, W.id, S.id);
+      if (!rel || rel.opinion > -0.1 || (rel.truceUntil ?? -1) > sim.day || rel.pacts.some((q) => q.kind === 'peace' || q.kind === 'defence' || q.kind === 'marriage')) continue;
+      if (potential(c, S) < 4 * pw) continue;
+      if (!threat || potential(c, S) > potential(c, threat)) threat = S;
+    }
+    if (!threat || c.rand() >= 0.08) continue;
+    const rel = relation(sim, W.id, threat.id);
+    rel.pacts.push({ kind: 'tributary', since: sim.day, overlord: threat.id, rate: TRIBUTE_START });
+    rel.memory = Math.min(1, rel.memory + 0.05);
+    c.log(`Fearing the might of ${realmName(lib, threat)}, ${realmName(lib, W)} has offered it tribute for peace.`, home.x, home.y);
+  }
+}
+
+export function warsYear(c: WarContext): void {
+  const { sim, lib } = c;
+  // Vassals and tributaries pay their tribute (and are squeezed, spared, released or swallowed).
+  tributeYear(c);
   for (const A of [...sim.clans]) {
     if (tribalRule(lib, A) || !capitalOf(sim, A) || enemiesOf(sim, A.id).size) continue;
     const lord = overlordOf(sim, A.id);
@@ -920,7 +1056,7 @@ export function conquer(c: WarContext, war: War, V: Clan, L: Clan, force?: Fate)
   const cap = capitalOf(sim, L);
   if (fate === 'vassal') {
     for (const st of lt) if (st.occupied?.war === war.id) delete st.occupied;
-    relation(sim, V.id, L.id).pacts = [{ kind: 'vassal', since: sim.day, overlord: V.id }];
+    relation(sim, V.id, L.id).pacts = [{ kind: 'vassal', since: sim.day, overlord: V.id, rate: TRIBUTE_START }];
     c.log(`${was} has bowed to ${by}: ${rulerTitleOf(lib, L)} ${ruler.name} keeps the throne as its vassal, paying tribute and following it to war.`, cap?.x, cap?.y);
     return `${was} becomes its vassal`;
   }
@@ -964,7 +1100,7 @@ function makePeace(c: WarContext, war: War, winner: 'attackers' | 'defenders' | 
   // Independence won: the vassal is free.
   if (winner === 'attackers' && war.reason === 'independence' && A && D) {
     const rel = relation(sim, A.id, D.id);
-    rel.pacts = rel.pacts.filter((p) => p.kind !== 'vassal');
+    rel.pacts = rel.pacts.filter((p) => p.kind !== 'vassal' && p.kind !== 'tributary');
     terms.push(`${realmName(lib, A)} is free of ${realmName(lib, D)}`);
   }
   const held = live(sim).filter((s) => s.occupied?.war === war.id);

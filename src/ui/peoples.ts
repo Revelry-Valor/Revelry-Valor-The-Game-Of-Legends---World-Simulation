@@ -28,9 +28,9 @@ import type { Army, Battle, Clan, LiveCulture, LiveFaith, LiveLanguage, War } fr
 import type { Pop } from '../sim/pops';
 import { kindName, total, UNIT_KINDS } from '../sim/battle';
 import { govOf, preferredGov, realmName, rulerTitle } from '../sim/nations';
-import { opinionWord, PACT_NAMES } from '../sim/politics';
+import { opinionWord, PACT_NAMES, relationOf } from '../sim/politics';
 import { faithColour, faithOf, ORGANIZATION_WORDS, realmFaith } from '../sim/faith';
-import { activeWars, overlordOf, REASON_WORDS, sideOf, vassalsOf, WALL_NAMES, wallLevel, warOutlook, type WarContext } from '../sim/wars';
+import { activeWars, overlordOf, REASON_WORDS, sideOf, tributariesOf, tributeLordOf, TRIBUTE_CRUSHING, vassalsOf, WALL_NAMES, wallLevel, warOutlook, type WarContext } from '../sim/wars';
 import { cultureFx } from '../sim/culture';
 import { techTiers } from '../core/library';
 import { dateText, DAYS_PER_MONTH, monthOf, northernSummer, yearOf, type Settlement, type SetupRow, type SimState, type StartKind, type Tribe } from '../sim/state';
@@ -1813,11 +1813,19 @@ export function createPeoples(d: PeoplesDeps): Peoples {
       .slice(0, 4);
     const heroes = cn.realm?.heroes ?? [];
     const lord = overlordOf(s, cn.id);
+    const payLord = tributeLordOf(s, cn.id);
     const vassals = vassalsOf(s, cn.id).map((v) => clanOf(v)).filter((q): q is Clan => !!q);
+    const payers = tributariesOf(s, cn.id).map((v) => clanOf(v)).filter((q): q is Clan => !!q);
     const princes = cn.realm?.highPrinces ?? [];
+    // The tribute between two realms (its rate, what was paid last year, how it weighs).
+    const tribute = (a: number, b: number) => relationOf(s, a, b)?.pacts.find((p) => p.kind === 'vassal' || p.kind === 'tributary');
+    const rateText = (p: ReturnType<typeof tribute>) => (p ? `${Math.round((p.rate ?? 0.1) * 100)}% of what it can spare${(p.rate ?? 0.1) >= TRIBUTE_CRUSHING ? ', crushing: out of its own food' : ''}${p.paid ? `; last year worth ${p.paid.toLocaleString()}` : ''}` : '');
     return [
-      lord !== undefined && clanOf(lord) ? h('div', {}, `A vassal of ${realmName(L, clanOf(lord)!)}: it pays a tenth of its capital's stores each year and follows it to war.`) : null,
-      vassals.length ? h('div', {}, `Vassals: ${vassals.map((v) => realmName(L, v)).join(', ')}.`) : null,
+      lord !== undefined && clanOf(lord) ? h('div', {}, `A vassal of ${realmName(L, clanOf(lord)!)}: it pays tribute (${rateText(tribute(cn.id, lord))}) and follows it to war.`) : null,
+      payLord !== undefined && clanOf(payLord) ? h('div', {}, `Pays tribute to ${realmName(L, clanOf(payLord)!)} (${rateText(tribute(cn.id, payLord))}), otherwise free.`) : null,
+      vassals.length ? h('div', {}, `Vassals: ${vassals.map((v) => `${realmName(L, v)} (${Math.round((tribute(cn.id, v.id)?.rate ?? 0.1) * 100)}%)`).join(', ')}.`) : null,
+      payers.length ? h('div', {}, `Tributaries: ${payers.map((v) => `${realmName(L, v)} (${Math.round((tribute(cn.id, v.id)?.rate ?? 0.1) * 100)}%)`).join(', ')}.`) : null,
+      lord !== undefined || payLord !== undefined || vassals.length || payers.length ? h('div', { class: 'muted' }, 'Tribute starts at a tenth and follows the overlord’s mood: lighter for a people it thinks well of, heavier for an old enemy (wars, raids and risings remembered), up to three fifths, enough to starve it out and take it. Heavy tribute breeds resentment and risings; a tributary grown strong stops paying; a long-loyal one may be set free.') : null,
       princes.length ? h('div', { class: 'econ-head' }, 'High princes') : null,
       princes.length ? h('ul', { class: 'econ-list' }, ...princes.map((p) => h('li', {}, h('span', {}, `${p.name} of the house of ${p.house}`), h('span', { class: 'muted' }, `once ${p.was}, since Y${yearOf(p.since)}`)))) : null,
       heroes.length ? h('div', { class: 'econ-head' }, 'Heroes and generals at home') : null,
@@ -1859,7 +1867,7 @@ export function createPeoples(d: PeoplesDeps): Peoples {
       rels.length ? h('div', { class: 'econ-head' }, 'Relations with other realms') : null,
       rels.length
         ? h('ul', { class: 'econ-list' }, ...rels.slice(0, 10).map(({ oc, rel }) => h('li', {},
-            h('span', {}, h('span', { class: 'swatch', style: `background:${oc.colour}` }), realmName(L, oc), rel.pacts.length ? h('div', { class: 'muted' }, rel.pacts.map((p) => `${PACT_NAMES[p.kind]}${p.roads ? ' (shared roads and bridges)' : ''}`).join(' · ')) : null, (rel.hostileUntil ?? -1) > s.day ? h('div', { class: 'muted' }, 'Takes up a quarrel against it') : null),
+            h('span', {}, h('span', { class: 'swatch', style: `background:${oc.colour}` }), realmName(L, oc), rel.pacts.length ? h('div', { class: 'muted' }, rel.pacts.map((p) => `${PACT_NAMES[p.kind]}${p.rate !== undefined ? ` ${Math.round(p.rate * 100)}%` : ''}${p.roads ? ' (shared roads and bridges)' : ''}`).join(' · ')) : null, (rel.hostileUntil ?? -1) > s.day ? h('div', { class: 'muted' }, 'Takes up a quarrel against it') : null),
             h('span', { class: 'muted' }, `${opinionWord(rel.opinion)} (${rel.opinion >= 0 ? '+' : ''}${rel.opinion.toFixed(2)})`))))
         : null,
     ];

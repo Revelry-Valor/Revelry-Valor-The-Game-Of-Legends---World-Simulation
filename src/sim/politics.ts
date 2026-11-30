@@ -55,7 +55,7 @@ function relation(sim: SimState, a: number, b: number): RealmRelation {
 }
 export const hasPact = (sim: SimState, a: number, b: number, kind?: Pact['kind']) => !!relationOf(sim, a, b)?.pacts.some((p) => !kind || p.kind === kind);
 export const opinionWord = (v: number) => (v >= 0.5 ? 'friends' : v >= 0.2 ? 'cordial' : v > -0.2 ? 'neutral' : v > -0.5 ? 'cold' : 'hostile');
-export const PACT_NAMES: Record<Pact['kind'], string> = { peace: 'Non-aggression pact', defence: 'Defensive pact', trade: 'Trade agreement', marriage: 'Royal marriage', vassal: 'Vassalage' };
+export const PACT_NAMES: Record<Pact['kind'], string> = { peace: 'Non-aggression pact', defence: 'Defensive pact', trade: 'Trade agreement', marriage: 'Royal marriage', vassal: 'Vassalage', tributary: 'Tribute' };
 
 const atWar = (sim: SimState, a: number, b: number) => !!sim.wars?.some((w) => w.ended === undefined && ((w.attackers.includes(a) && w.defenders.includes(b)) || (w.attackers.includes(b) && w.defenders.includes(a))));
 /** How a realm's warbands look on another's (multiplies hostility): pacts keep the peace, ill will and an ally's quarrel sharpen it. */
@@ -63,7 +63,7 @@ export function diplomacyFactor(sim: SimState, a: number, b: number): number {
   const rel = relationOf(sim, a, b);
   if (!rel) return 1;
   let f = 1 - 0.6 * rel.opinion;
-  if (rel.pacts.some((p) => p.kind === 'peace' || p.kind === 'defence' || p.kind === 'marriage' || p.kind === 'vassal')) f *= 0.08;
+  if (rel.pacts.some((p) => p.kind === 'peace' || p.kind === 'defence' || p.kind === 'marriage' || p.kind === 'vassal' || p.kind === 'tributary')) f *= 0.08;
   if ((rel.hostileUntil ?? -1) > sim.day) f *= 2.5;
   // At war: their warbands raid each other the more.
   if (atWar(sim, a, b)) f *= 2;
@@ -90,7 +90,7 @@ export function noteAttack(sim: SimState, lib: NationContext['lib'], log: Nation
   const recent = (r: RealmRelation | undefined, by: number) => !!r?.lastAttack && r.lastAttack.by === by && sim.day - r.lastAttack.day < 2 * DAYS_PER_YEAR;
   // Fighting ends a trade agreement; breaking a promise of peace (peace, defence, marriage) is a betrayal unless justified.
   rel.pacts = rel.pacts.filter((p) => p.kind !== 'trade');
-  const kept = rel.pacts.filter((p) => p.kind === 'peace' || p.kind === 'defence' || p.kind === 'marriage' || p.kind === 'vassal');
+  const kept = rel.pacts.filter((p) => p.kind === 'peace' || p.kind === 'defence' || p.kind === 'marriage' || p.kind === 'vassal' || p.kind === 'tributary');
   if (kept.length) {
     // Justified: the other struck first, or struck one of our defensive allies.
     const allies = sim.clans.filter((q) => q !== A && hasPact(sim, att, q.id, 'defence'));
@@ -389,7 +389,9 @@ function contacts(c: NationContext): [Clan, Clan][] {
 }
 
 /** Treaties warm opinion; a vassal resents its overlord a little. */
-const PACT_OPINION: Record<Pact['kind'], number> = { peace: 0.05, trade: 0.1, defence: 0.1, marriage: 0.15, vassal: -0.1 };
+const PACT_OPINION: Record<Pact['kind'], number> = { peace: 0.05, trade: 0.1, defence: 0.1, marriage: 0.15, vassal: -0.1, tributary: -0.1 };
+/** Tribute past a tenth breeds resentment: the heavier, the more. */
+const tributeBite = (p: Pact) => (p.kind === 'vassal' || p.kind === 'tributary' ? -1.2 * Math.max(0, (p.rate ?? 0.1) - 0.1) : 0);
 
 function diplomacyYear(c: PoliticsContext): [number, number][] {
   const { sim, lib } = c;
@@ -411,7 +413,7 @@ function diplomacyYear(c: PoliticsContext): [number, number][] {
   }
   for (const [A, B] of pairs) {
     const rel = relation(sim, A.id, B.id);
-    const target = clamp(0.5 * acceptance(sim, A.culture, B.culture) + faithOpinion(sim, A, B) + rel.memory + rel.pacts.reduce((n, p) => n + PACT_OPINION[p.kind], 0) - 0.1 * ((A.realm?.betrayals ?? 0) + (B.realm?.betrayals ?? 0)), -1, 1);
+    const target = clamp(0.5 * acceptance(sim, A.culture, B.culture) + faithOpinion(sim, A, B) + rel.memory + rel.pacts.reduce((n, p) => n + PACT_OPINION[p.kind] + tributeBite(p), 0) - 0.1 * ((A.realm?.betrayals ?? 0) + (B.realm?.betrayals ?? 0)), -1, 1);
     rel.opinion += (target - rel.opinion) * 0.2;
     rel.memory *= rel.memory > 0 ? 0.93 : 0.92;
     rel.hits = 0;
@@ -423,9 +425,9 @@ function diplomacyYear(c: PoliticsContext): [number, number][] {
     const rel = relation(sim, A.id, B.id);
     const name = (x: Clan) => realmName(lib, x);
     const at = sim.settlements.find((s) => s.id === A.realm?.capital) ?? sim.tribes.find((t) => t.clan === A.id);
-    if (rel.opinion < -0.15 && rel.pacts.some((p) => p.kind !== 'vassal')) {
-      // (Vassalage is not ended by ill will: only by a war for independence.)
-      rel.pacts = rel.pacts.filter((p) => p.kind === 'vassal');
+    if (rel.opinion < -0.15 && rel.pacts.some((p) => p.kind !== 'vassal' && p.kind !== 'tributary')) {
+      // (Vassalage and tribute are not ended by ill will: only by war, refusal or release, wars.ts.)
+      rel.pacts = rel.pacts.filter((p) => p.kind === 'vassal' || p.kind === 'tributary');
       c.log(`Relations between ${name(A)} and ${name(B)} have soured; their treaties are ended.`, at?.x, at?.y);
       continue;
     }

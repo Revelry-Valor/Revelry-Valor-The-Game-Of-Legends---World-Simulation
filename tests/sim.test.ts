@@ -15,7 +15,7 @@ import { ensureRealm, nationsYear, type NationContext } from '../src/sim/nations
 import { hasPact, noteAttack, politicsYear, relationOf, spiesDay, type PoliticsContext } from '../src/sim/politics';
 import { waysYear } from '../src/sim/ways';
 import { findWay } from '../src/sim/roads';
-import { armiesDay, conquer, declareWar, overlordOf, raiseArmy, wallLevel, warOutlook, warsMonth, warsYear, type WarContext } from '../src/sim/wars';
+import { armiesDay, conquer, declareWar, overlordOf, raiseArmy, tributeLordOf, tributeWanted, tributeYear, TRIBUTE_CRUSHING, wallLevel, warOutlook, warsMonth, warsYear, type WarContext } from '../src/sim/wars';
 import { newCulture, newFaith, newGod, newGovernment } from '../src/core/library';
 import { championMight, faithLoyalty, faithOf, faithYear, type FaithContext } from '../src/sim/faith';
 import { packSim, unpackSim } from '../src/sim/pack';
@@ -1321,6 +1321,103 @@ describe('sieges, occupation and conquest', () => {
     b.besieged = { by: 1, since: 0 };
     stepDays(sim, env, lib, DAYS_PER_YEAR);
     expect(sim.caravans.some((v) => v.from === b.id)).toBe(false);
+  });
+
+  it('takes tribute from a vassal at a rate that follows the overlord’s mood: light for friends, crushing for an old enemy', () => {
+    const { sim, c, a, b, A, B } = setup(711);
+    const w = declareWar(c, A, B, { reason: 'revenge' });
+    conquer(c, w, A, B, 'vassal');
+    w.ended = sim.day;
+    const key = A.id < B.id ? `${A.id}|${B.id}` : `${B.id}|${A.id}`;
+    const rel = sim.realmRelations![key];
+    const pact = rel.pacts.find((p) => p.kind === 'vassal')!;
+    expect(pact.rate).toBe(0.1);
+    // What it wants: a tenth or so with nothing remembered; more from an old enemy, less from a friend.
+    rel.memory = 0;
+    const plain = tributeWanted(sim, A, B);
+    rel.memory = 0.8;
+    expect(tributeWanted(sim, A, B)).toBeLessThan(plain);
+    rel.memory = -0.9;
+    const grim = tributeWanted(sim, A, B);
+    expect(grim).toBeGreaterThan(0.4);
+    // Paid each year to the overlord's capital, the rate climbing toward what it wants.
+    const had = Object.values(a.economy!.stores).reduce((n, v) => n + v, 0);
+    for (let y = 0; y < 6; y++) {
+      rel.memory = -0.9;
+      b.fed = 1;
+      tributeYear(c);
+    }
+    expect(Object.values(a.economy!.stores).reduce((n, v) => n + v, 0)).toBeGreaterThan(had);
+    expect(pact.paid).toBeGreaterThan(0);
+    expect(pact.rate!).toBeGreaterThan(TRIBUTE_CRUSHING);
+    expect(sim.events.some((e) => /crushing/.test(e.text))).toBe(true);
+    // Crushing: it comes out of the food its people need.
+    const grain = b.economy!.stores.grain ?? 0;
+    b.economy!.stores.grain = 4000;
+    tributeYear(c);
+    expect(b.economy!.stores.grain).toBeLessThanOrEqual(4000 * (1 - TRIBUTE_CRUSHING) + 1);
+    expect(grain).toBeGreaterThanOrEqual(0);
+  });
+
+  it('swallows a vassal bled white, and frees a long-loyal one', () => {
+    {
+      const { sim, c, b, A, B } = setup(713);
+      const bt = town(sim, b, 60, 0, 300);
+      const w = declareWar(c, A, B, { reason: 'revenge' });
+      conquer(c, w, A, B, 'vassal');
+      w.ended = sim.day;
+      const key = A.id < B.id ? `${A.id}|${B.id}` : `${B.id}|${A.id}`;
+      for (let y = 0; y < 40 && sim.clans.includes(B); y++) {
+        const rel = sim.realmRelations![key];
+        if (rel) {
+          rel.memory = -1;
+          rel.opinion = -0.8;
+          const p = rel.pacts.find((q) => q.kind === 'vassal');
+          if (p) p.rate = 0.5;
+        }
+        b.fed = 0.5;
+        bt.fed = 0.5;
+        tributeYear(c);
+      }
+      expect(sim.clans.includes(B)).toBe(false);
+      expect(b.clan).toBe(A.id);
+      expect(sim.events.some((e) => /Starved and broken/.test(e.text))).toBe(true);
+    }
+    {
+      const { sim, c, A, B } = setup(715);
+      const w = declareWar(c, A, B, { reason: 'revenge' });
+      conquer(c, w, A, B, 'vassal');
+      w.ended = sim.day;
+      sim.day += 40 * DAYS_PER_YEAR;
+      const key = A.id < B.id ? `${A.id}|${B.id}` : `${B.id}|${A.id}`;
+      for (let y = 0; y < 80 && overlordOf(sim, B.id) !== undefined; y++) {
+        const rel = sim.realmRelations![key];
+        rel.memory = 0.8;
+        rel.opinion = 0.7;
+        tributeYear(c);
+      }
+      expect(overlordOf(sim, B.id)).toBeUndefined();
+      expect(sim.events.some((e) => /released its faithful/.test(e.text))).toBe(true);
+    }
+  });
+
+  it('lets a weak realm buy peace with tribute from a far stronger one that bears it ill will; it stops paying once strong', () => {
+    const { sim, c, b, A, B } = setup(717);
+    const key = A.id < B.id ? `${A.id}|${B.id}` : `${B.id}|${A.id}`;
+    for (let y = 0; y < 200 && tributeLordOf(sim, B.id) === undefined; y++) {
+      sim.realmRelations![key] = { ...(sim.realmRelations![key] ?? { memory: 0, pacts: [] }), opinion: -0.4 };
+      tributeYear(c);
+    }
+    expect(tributeLordOf(sim, B.id)).toBe(A.id);
+    expect(sim.events.some((e) => /offered it tribute for peace/.test(e.text))).toBe(true);
+    // The overlord leaves its tributary be (no war for its towns); the tributary is free in other wars.
+    expect(warOutlook(c, A, B)).toBeNull();
+    expect(overlordOf(sim, B.id)).toBeUndefined();
+    // Grown strong, it refuses.
+    b.warband = 100000;
+    tributeYear(c);
+    expect(tributeLordOf(sim, B.id)).toBeUndefined();
+    expect(sim.events.some((e) => /refuse its tribute/.test(e.text))).toBe(true);
   });
 
   it('settles a conquered realm’s ruling family by each fate', () => {
