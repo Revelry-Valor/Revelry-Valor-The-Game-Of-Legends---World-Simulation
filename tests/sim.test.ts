@@ -12,10 +12,10 @@ import { DAYS_PER_YEAR, dateText, type Clan, type Hero, type RealmRelation, type
 import { fight, total, type Ground, type Side } from '../src/sim/battle';
 import { borderMap } from '../src/ui/borders';
 import { ensureRealm, nationsYear, type NationContext } from '../src/sim/nations';
-import { hasPact, noteAttack, politicsYear, relationOf, sendWard, spiesDay, type PoliticsContext } from '../src/sim/politics';
+import { hasPact, noteAttack, politicsYear, relationOf, sendWard, spiesDay, tradeFactor, type PoliticsContext } from '../src/sim/politics';
 import { waysYear } from '../src/sim/ways';
 import { findWay } from '../src/sim/roads';
-import { armiesDay, conquer, declareWar, overlordOf, raiseArmy, tributeLordOf, tributeWanted, tributeYear, TRIBUTE_CRUSHING, wallLevel, warOutlook, warsMonth, warsYear, type WarContext } from '../src/sim/wars';
+import { armiesDay, conquer, declareWar, embargoed, embargoGiftsYear, overlordOf, raiseArmy, tributeLordOf, tributeWanted, tributeYear, TRIBUTE_CRUSHING, wallLevel, warOutlook, warsMonth, warsYear, type WarContext } from '../src/sim/wars';
 import { newCulture, newFaith, newGod, newGovernment } from '../src/core/library';
 import { championMight, faithLoyalty, faithOf, faithYear, type FaithContext } from '../src/sim/faith';
 import { packSim, unpackSim } from '../src/sim/pack';
@@ -1435,6 +1435,54 @@ describe('sieges, occupation and conquest', () => {
     expect(sim.events.some((e) => /to press a claim to its throne by marriage/.test(e.text))).toBe(true);
     // A war for the throne is now on the table.
     expect(warOutlook(c, A, B)?.reason).toBe('throne');
+  });
+
+  it('lays an embargo on a hated neighbour (its allies joining), cutting their trade, and lifts it when tempers cool', () => {
+    const { sim, c, a, A, B } = setup(731);
+    // An ally of A's beside them, with a capital of its own.
+    const C = c.newClan(A);
+    C.realm!.gov = 'feudal-kingdom';
+    const ct = town(sim, a, 150, 0, 800);
+    ct.clan = C.id;
+    C.realm!.capital = ct.id;
+    const k = (x: number, y: number) => (x < y ? `${x}|${y}` : `${y}|${x}`);
+    sim.realmRelations![k(A.id, C.id)] = { opinion: 0.6, memory: 0.3, pacts: [{ kind: 'defence', since: sim.day }] };
+    sim.realmRelations![k(C.id, B.id)] = { opinion: -0.3, memory: -0.2, pacts: [] };
+    const rel: RealmRelation = (sim.realmRelations![k(A.id, B.id)] = { opinion: -0.6, memory: -0.5, pacts: [{ kind: 'trade', since: sim.day }] });
+    for (let y = 0; y < 30 && !rel.embargo?.by.includes(A.id); y++) {
+      rel.opinion = -0.6;
+      embargoGiftsYear(c);
+    }
+    expect(rel.embargo?.by).toContain(A.id);
+    expect(embargoed(sim, A.id, B.id)).toBe(true);
+    expect(tradeFactor(sim, A.id, B.id)).toBe(0);
+    expect(rel.pacts.some((p) => p.kind === 'trade')).toBe(false);
+    expect(sim.realmRelations![k(C.id, B.id)].embargo?.by).toContain(C.id);
+    expect(sim.events.some((e) => /laid an embargo on/.test(e.text))).toBe(true);
+    expect(sim.events.some((e) => /joins its ally/.test(e.text))).toBe(true);
+    // Tempers cool: lifted two years on.
+    sim.day += 3 * DAYS_PER_YEAR;
+    rel.opinion = 0.1;
+    embargoGiftsYear(c);
+    expect(rel.embargo?.by.includes(A.id) ?? false).toBe(false);
+    expect(sim.events.some((e) => /lifted its embargo/.test(e.text))).toBe(true);
+  });
+
+  it('sends gifts to buy off a far stronger neighbour, remembered by their worth', () => {
+    const { sim, c, a, b, A, B } = setup(733);
+    const k = A.id < B.id ? `${A.id}|${B.id}` : `${B.id}|${A.id}`;
+    const rel: RealmRelation = (sim.realmRelations![k] = { opinion: -0.2, memory: 0, pacts: [] });
+    b.economy!.stores = { ...b.economy!.stores, [env.resInfo.find((r) => r.category === 'Metal')!.id]: 5000 };
+    const had = Object.values(a.economy!.stores).reduce((n, v) => n + v, 0);
+    for (let y = 0; y < 40 && !rel.lastGift; y++) {
+      rel.opinion = -0.2;
+      embargoGiftsYear(c);
+    }
+    expect(rel.lastGift?.by).toBe(B.id);
+    expect(rel.lastGift!.worth).toBeGreaterThan(0);
+    expect(rel.memory).toBeGreaterThan(0);
+    expect(Object.values(a.economy!.stores).reduce((n, v) => n + v, 0)).toBeGreaterThan(had);
+    expect(sim.events.some((e) => /to keep its armies from its borders/.test(e.text))).toBe(true);
   });
 
   it('swallows a vassal bled white, and frees a long-loyal one', () => {

@@ -196,6 +196,10 @@ export interface RealmRelation {
   hits?: number;
   /** No war between them until this day (a truce after a war). */
   truceUntil?: number;
+  /** Trade cut off between them (REDESIGN.md 8.5, embargo): by which realm(s), and since when. */
+  embargo?: { by: number[]; since: number };
+  /** The last gift between them: who gave it, when, and its worth. */
+  lastGift?: { by: number; day: number; worth: number };
 }
 
 /** Why a war is fought (REDESIGN.md 8.5, reasons for war). */

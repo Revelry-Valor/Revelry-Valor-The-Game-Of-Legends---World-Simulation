@@ -492,10 +492,111 @@ export function tributeYear(c: WarContext): void {
   }
 }
 
+// ---- Embargoes and gifts (REDESIGN.md 8.5, trade and wealth).
+
+/** Realms whose capitals lie within this far of each other (km) deal with each other in goods. */
+const DEALING_KM = 400;
+/** A gift: this share of what the giver's capital can spare (goods, not food). */
+export const GIFT_SHARE = 0.05;
+
+/** Whether trade between two realms is cut off. */
+export const embargoed = (sim: SimState, a: number, b: number) => !!relationOf(sim, a, b)?.embargo;
+
+/**
+ * Once a year: embargoes and gifts between settled realms that deal with each other.
+ * - A realm that hates a neighbour (opinion below −0.4), is at war with it, or holds a hostile
+ *   faith against its faith cuts off its trade (not with its own overlord): no caravans either way,
+ *   none let in, the trade agreement gone. Its defensive allies that also think ill of the target
+ *   may join it. It is lifted when opinion recovers (above −0.15, two years on) and they are at peace.
+ * - Gifts: a realm sends goods from its capital to warm a neighbour it thinks coolly of and would
+ *   deal with (trading and communal peoples most), to buy off a far stronger one that bears it ill
+ *   will, or to have an embargo lifted. The more it gives (against the receiver's size), the more
+ *   it is remembered; another gift within five years counts for less.
+ */
+export function embargoGiftsYear(c: WarContext): void {
+  const { sim, lib } = c;
+  const settled = sim.clans.filter((q) => q.realm && !tribalRule(lib, q) && capitalOf(sim, q));
+  const pop = (q: Clan) => towns(sim, q.id).reduce((n, s) => n + s.pop, 0);
+  const hostileFaiths = (A: Clan, B: Clan) => {
+    const fa = realmFaith(sim, A);
+    const fb = realmFaith(sim, B);
+    return !!fa && !!fb && fa !== fb && fa.tolerance === 'Hostile';
+  };
+  for (const A of settled) for (const B of settled) {
+    if (A === B) continue;
+    const ca = capitalOf(sim, A)!;
+    const cb = capitalOf(sim, B)!;
+    if (c.dist(ca.x, ca.y, cb.x, cb.y) > DEALING_KM) continue;
+    const rel = relation(sim, A.id, B.id);
+    const war = enemiesOf(sim, A.id).has(B.id);
+    // Lifting (A's part of it): tempers cooled, at peace, two years on.
+    if (rel.embargo?.by.includes(A.id) && !war && rel.opinion > -0.15 && sim.day - rel.embargo.since >= 2 * DAYS_PER_YEAR) {
+      rel.embargo.by = rel.embargo.by.filter((x) => x !== A.id);
+      if (!rel.embargo.by.length) delete rel.embargo;
+      c.log(`${realmName(lib, A)} has lifted its embargo on ${realmName(lib, B)}: their merchants may come and go again.`, ca.x, ca.y);
+      continue;
+    }
+    // Laying one.
+    if (!rel.embargo?.by.includes(A.id) && overlordOf(sim, A.id) !== B.id && tributeLordOf(sim, A.id) !== B.id) {
+      const cause = war ? 'at war' : rel.opinion < -0.4 ? 'hatred' : hostileFaiths(A, B) && rel.opinion < 0 ? 'faith' : '';
+      if (cause && c.rand() < (war ? 0.6 : 0.3)) {
+        rel.embargo = { by: [...(rel.embargo?.by ?? []), A.id], since: sim.day };
+        rel.pacts = rel.pacts.filter((p) => p.kind !== 'trade');
+        c.log(`${realmName(lib, A)} has laid an embargo on ${realmName(lib, B)}${cause === 'faith' ? ', a people of a faith it will not suffer' : cause === 'at war' ? ', its enemy' : ''}: no trade between them.`, ca.x, ca.y);
+        // Allies who think ill of the target join it.
+        for (const C of settled) {
+          if (C === A || C === B || !hasPact(sim, A.id, C.id, 'defence')) continue;
+          const rc = relation(sim, C.id, B.id);
+          if (rc.embargo?.by.includes(C.id) || rc.opinion >= -0.1 || overlordOf(sim, C.id) === B.id) continue;
+          rc.embargo = { by: [...(rc.embargo?.by ?? []), C.id], since: sim.day };
+          rc.pacts = rc.pacts.filter((p) => p.kind !== 'trade');
+          c.log(`${realmName(lib, C)} joins its ally ${realmName(lib, A)} in the embargo on ${realmName(lib, B)}.`, ca.x, ca.y);
+        }
+        continue;
+      }
+    }
+    // Gifts (from A to B).
+    if (war || !ca.economy || !cb.economy) continue;
+    const threat = potential(c, B) >= 2 * potential(c, A) && rel.opinion < 0;
+    const lift = !!rel.embargo?.by.includes(B.id) && !rel.embargo.by.includes(A.id);
+    const ethos = cultureOf(sim, A.culture)?.ethos ?? '';
+    const warm = rel.opinion > -0.4 && rel.opinion < 0.2 && (['Commercial', 'Communal', 'Spiritual', 'Egalitarian'].includes(ethos) || tradeTiesOf(sim, A.id, B.id));
+    const why = lift ? 'lift' : threat ? 'threat' : warm ? 'warm' : '';
+    if (!why || c.rand() >= (why === 'lift' ? 0.3 : why === 'threat' ? 0.25 : 0.1)) continue;
+    const spare = spareAll(c.env, ca, 1);
+    let worth = 0;
+    for (const [id, v] of Object.entries(spare)) {
+      if (isFood(c.env, id) || !(v > 0)) continue;
+      const g = v * GIFT_SHARE;
+      ca.economy.stores[id] = Math.max(0, (ca.economy.stores[id] ?? 0) - g);
+      cb.economy.stores[id] = (cb.economy.stores[id] ?? 0) + g;
+      worth += g * (ca.economy.prices?.[id] ?? baseWorth(c.env, id));
+    }
+    if (worth < 1) continue;
+    // Remembered by its worth against the receiver's size; less so soon after another.
+    const recent = rel.lastGift && rel.lastGift.by === A.id && sim.day - rel.lastGift.day < 5 * DAYS_PER_YEAR;
+    const warmth = Math.min(0.2, (worth / Math.max(50, pop(B) * 0.2)) * 0.1) * (recent ? 0.4 : 1);
+    rel.memory = Math.min(1, rel.memory + warmth);
+    rel.lastGift = { by: A.id, day: sim.day, worth: Math.round(worth) };
+    c.log(`${realmName(lib, A)} has sent ${realmName(lib, B)} gifts worth ${Math.round(worth).toLocaleString()}${why === 'lift' ? ', hoping it will lift its embargo' : why === 'threat' ? ', to keep its armies from its borders' : ', to win its friendship'}.`, ca.x, ca.y);
+  }
+}
+/** Whether two realms' towns trade with each other (a route between them). */
+function tradeTiesOf(sim: SimState, a: number, b: number): boolean {
+  const clanOf = (id: number) => sim.settlements.find((s) => s.id === id)?.clan;
+  return sim.routes.some((r) => {
+    const x = clanOf(r.a);
+    const y = clanOf(r.b);
+    return (x === a && y === b) || (x === b && y === a);
+  });
+}
+
 export function warsYear(c: WarContext): void {
   const { sim, lib } = c;
   // Vassals and tributaries pay their tribute (and are squeezed, spared, released or swallowed).
   tributeYear(c);
+  // Embargoes laid and lifted, gifts given.
+  embargoGiftsYear(c);
   for (const A of [...sim.clans]) {
     if (tribalRule(lib, A) || !capitalOf(sim, A) || enemiesOf(sim, A.id).size) continue;
     const lord = overlordOf(sim, A.id);

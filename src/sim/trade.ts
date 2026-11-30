@@ -1,4 +1,4 @@
-import { tradeFactor } from './politics';
+import { tradeFactor, relationOf } from './politics';
 import type { Library } from '../core/library';
 import { landCell, type Env } from './env';
 import { isFood, NEEDS, resInfoOf } from './economy';
@@ -496,6 +496,11 @@ function arriveThere(c: TradeContext, cv: Caravan, home: Settlement, b: Settleme
   const ra = c.info(home);
   const rb = c.info(b);
   if (!ra || !rb || !b.economy) {
+    cv.leg = 'home';
+    return;
+  }
+  // Under an embargo now (laid while it was on the road): turned away at the gate.
+  if (home.clan !== b.clan && relationOf(sim, home.clan, b.clan)?.embargo) {
     cv.leg = 'home';
     return;
   }

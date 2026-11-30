@@ -24,7 +24,7 @@ import { snapshotAt } from '../sim/history';
 import { openTimeline } from './timeline';
 import { langName, languageOf, speakers, speechOf } from '../sim/languages';
 import { bundleOf, familyName, levelOf, similarity, TRAITS, treeNearness } from '../sim/traits';
-import type { Army, Battle, Clan, LiveCulture, LiveFaith, LiveLanguage, War } from '../sim/state';
+import type { Army, Battle, Clan, LiveCulture, LiveFaith, LiveLanguage, RealmRelation, War } from '../sim/state';
 import type { Pop } from '../sim/pops';
 import { kindName, total, UNIT_KINDS } from '../sim/battle';
 import { govOf, preferredGov, realmName, rulerTitle } from '../sim/nations';
@@ -33,7 +33,7 @@ import { faithColour, faithOf, ORGANIZATION_WORDS, realmFaith } from '../sim/fai
 import { activeWars, overlordOf, REASON_WORDS, sideOf, tributariesOf, tributeLordOf, TRIBUTE_CRUSHING, vassalsOf, WALL_NAMES, wallLevel, warOutlook, type WarContext } from '../sim/wars';
 import { cultureFx } from '../sim/culture';
 import { techTiers } from '../core/library';
-import { dateText, DAYS_PER_MONTH, monthOf, northernSummer, yearOf, type Settlement, type SetupRow, type SimState, type StartKind, type Tribe } from '../sim/state';
+import { dateText, DAYS_PER_MONTH, DAYS_PER_YEAR, monthOf, northernSummer, yearOf, type Settlement, type SetupRow, type SimState, type StartKind, type Tribe } from '../sim/state';
 import { choice, h, numberField, toast } from './dom';
 import type { MapOverlay } from './mapview';
 import { holder, isOcc, occ, OUTSIDE, SEA, UNCLAIMED } from './borders';
@@ -401,6 +401,14 @@ export function createPeoples(d: PeoplesDeps): Peoples {
     return j * env.w + i;
   };
   const clanOf = (id: number) => sim?.clans.find((c) => c.id === id);
+  /** Two realms' dealings in a line: their treaties (tribute rates, shared roads, wards), any embargo, and a recent gift. */
+  const relText = (rel: RealmRelation): string => {
+    const nm = (id: number) => (clanOf(id) ? realmName(lib(), clanOf(id)!) : 'a fallen realm');
+    const parts = rel.pacts.map((p) => `${PACT_NAMES[p.kind]}${p.rate !== undefined ? ` ${Math.round(p.rate * 100)}%` : ''}${p.roads ? ' (shared roads and bridges)' : ''}${p.ward ? ` (ward: ${p.ward.name}, of ${nm(p.ward.from)})` : ''}`);
+    if (rel.embargo) parts.push(`Embargo, laid by ${rel.embargo.by.map(nm).join(' and ')} in Y${yearOf(rel.embargo.since)}`);
+    if (rel.lastGift && (sim?.day ?? 0) - rel.lastGift.day < 5 * DAYS_PER_YEAR) parts.push(`Gifts from ${nm(rel.lastGift.by)} worth ${rel.lastGift.worth.toLocaleString()} in Y${yearOf(rel.lastGift.day)}`);
+    return parts.join(' · ');
+  };
   const raceName = (id: string) => {
     for (const s of lib().species) {
       const r = s.races.find((q) => q.id === id);
@@ -1867,7 +1875,7 @@ export function createPeoples(d: PeoplesDeps): Peoples {
       rels.length ? h('div', { class: 'econ-head' }, 'Relations with other realms') : null,
       rels.length
         ? h('ul', { class: 'econ-list' }, ...rels.slice(0, 10).map(({ oc, rel }) => h('li', {},
-            h('span', {}, h('span', { class: 'swatch', style: `background:${oc.colour}` }), realmName(L, oc), rel.pacts.length ? h('div', { class: 'muted' }, rel.pacts.map((p) => `${PACT_NAMES[p.kind]}${p.rate !== undefined ? ` ${Math.round(p.rate * 100)}%` : ''}${p.roads ? ' (shared roads and bridges)' : ''}${p.ward ? ` (ward: ${p.ward.name}, of ${clanOf(p.ward.from) ? realmName(lib(), clanOf(p.ward.from)!) : 'a fallen realm'})` : ''}`).join(' · ')) : null, (rel.hostileUntil ?? -1) > s.day ? h('div', { class: 'muted' }, 'Takes up a quarrel against it') : null),
+            h('span', {}, h('span', { class: 'swatch', style: `background:${oc.colour}` }), realmName(L, oc), relText(rel) ? h('div', { class: 'muted' }, relText(rel)) : null, (rel.hostileUntil ?? -1) > s.day ? h('div', { class: 'muted' }, 'Takes up a quarrel against it') : null),
             h('span', { class: 'muted' }, `${opinionWord(rel.opinion)} (${rel.opinion >= 0 ? '+' : ''}${rel.opinion.toFixed(2)})`))))
         : null,
     ];

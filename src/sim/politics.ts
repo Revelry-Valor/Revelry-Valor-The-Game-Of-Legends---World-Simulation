@@ -74,6 +74,8 @@ export function tradeFactor(sim: SimState, a: number, b: number): number {
   const rel = relationOf(sim, a, b);
   if (atWar(sim, a, b)) return 0;
   if (!rel) return 1;
+  // An embargo: no trade at all.
+  if (rel.embargo) return 0;
   return Math.max(0.2, (1 + 0.4 * rel.opinion) * (rel.pacts.some((p) => p.kind === 'trade') ? 1.4 : 1));
 }
 
@@ -576,7 +578,7 @@ function diplomacyYear(c: PoliticsContext): [number, number][] {
       }
     };
     if (!has('peace') && rel.opinion >= 0.1 && c.rand() < 0.25) add('peace');
-    else if (!has('trade') && rel.opinion >= 0.05 && tradeTies(sim, A.id, B.id) && c.rand() < 0.3) add('trade', canRoads && c.rand() < 0.5);
+    else if (!has('trade') && !rel.embargo && rel.opinion >= 0.05 && tradeTies(sim, A.id, B.id) && c.rand() < 0.3) add('trade', canRoads && c.rand() < 0.5);
     else if (!has('defence') && settled && rel.opinion >= 0.35 && c.rand() < 0.15) add('defence', canRoads && c.rand() < 0.4);
     else if (!has('marriage') && rel.opinion >= 0.2 && cultureHas(sim, A, 'marriage-alliances') && cultureHas(sim, B, 'marriage-alliances') && hereditary(govOf(lib, A.realm?.gov ?? '')) && hereditary(govOf(lib, B.realm?.gov ?? '')) && c.rand() < 0.12) {
       add('marriage');
