@@ -1,10 +1,11 @@
 import type { Library } from '../core/library';
 import { holderOf, provAt, setHolder, transferAll } from './land';
 import { nextWaypoint } from './routes';
+import { marchDay, stopMarch } from './march';
+import { landCell, PLANT_K } from './env';
 import { cultureFx, cultureOf } from './culture';
 import { noteBetween } from './cultureChange';
 import { isFood } from './economy';
-import { PLANT_K } from './env';
 import { realmFaith } from './faith';
 import { govOf, realmName, rulerTitle, tribalRule, type NationContext } from './nations';
 import { hasPact, noteAttack, relationOf } from './politics';
@@ -771,18 +772,26 @@ export function armiesDay(c: WarContext): void {
     const cold = k >= 0 && env.temp[sIdx][k] < 0 ? 0.6 : 1;
     const ford = k >= 0 && env.fresh[k] && !sim.bridge?.[k] ? 1 / FORD_SLOW : 1;
     const step = c.speed(clan.race, clan.culture) * slow * cold * ford * (k >= 0 ? WAYS[sim.way[k]].speed : 1) * (a.supply <= 0 ? 0.8 : 1);
-    // Province to province toward it (routes.ts): through each province's middle, round mountains and rough ground.
-    const way = nextWaypoint(env, a.x, a.y, to.x, to.y);
-    const d = c.dist(a.x, a.y, way.x, way.y);
-    if (d > step) {
-      let dx = way.x - a.x;
-      if (env.wrapKm && Math.abs(dx) > env.wrapKm / 2) dx -= Math.sign(dx) * env.wrapKm;
-      a.x += (dx * step) / d;
-      a.y += ((way.y - a.y) * step) / d;
-      if (env.wrapKm) a.x = ((a.x % env.wrapKm) + env.wrapKm) % env.wrapKm;
-    } else {
-      a.x = way.x;
-      a.y = way.y;
+    // By the easiest way over the land, keeping to trails, roads and railways where they help
+    // (march.ts); a flying army goes straight over everything; where no way over the land is
+    // found (across water), province to province as before.
+    const fliers = c.racial?.(clan.race).flies ?? false;
+    const marched = fliers ? 'no way' : marchDay({ sim, env, cellAt: (x, y) => landCell(env, x, y), dist: c.dist }, a, to.x, to.y, c.speed(clan.race, clan.culture) * cold * (a.supply <= 0 ? 0.8 : 1));
+    if (marched === 'no way') {
+      // Province to province toward it (routes.ts): through each province's middle, round mountains and rough ground.
+      stopMarch(a);
+      const way = nextWaypoint(env, a.x, a.y, to.x, to.y);
+      const d = c.dist(a.x, a.y, way.x, way.y);
+      if (d > step) {
+        let dx = way.x - a.x;
+        if (env.wrapKm && Math.abs(dx) > env.wrapKm / 2) dx -= Math.sign(dx) * env.wrapKm;
+        a.x += (dx * step) / d;
+        a.y += ((way.y - a.y) * step) / d;
+        if (env.wrapKm) a.x = ((a.x % env.wrapKm) + env.wrapKm) % env.wrapKm;
+      } else {
+        a.x = way.x;
+        a.y = way.y;
+      }
     }
     // Eat: a fighter eats a unit a month; the land feeds some, its own towns more.
     const need = a.men / DAYS_PER_MONTH;

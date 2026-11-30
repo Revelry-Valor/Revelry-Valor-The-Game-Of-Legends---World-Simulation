@@ -1076,7 +1076,8 @@ This reworks a large part of the simulation. Where it disagrees with the older s
 - *Old ways fade:* an unused trail goes, as before. A built way nobody walks is no longer kept up and falls back a tier a year.
 - *Building only where used:* busy routes are built up along the way their traders take, and royal and pact roads along the easiest way. Either way, only over stretches already worn into at least a trail; nobody paves a road nobody walks.
 - *Village paths:* each year a straight path from a town to each of its joined villages is kept worn as a trail. These paths are part of the town; no trader makes them.
-- *Not yet:* armies, migrants and messengers still move province to province and don't seek out the roads.
+- *Armies and tribes on the roads (built after; `sim/march.ts`, the designer's ask):* an army marching and a tribe on the move take the easiest way over the land, as traders do: on a trail, road or railway the going is faster and rough ground matters less (a road at twice the pace, a railway six times), so they keep to the ways where those help and strike off across country where they don't; fords slow them where there is no bridge. The way is worked out when they set off, and again when where they are going moves 25 km (an army hunting another), every 60 days (new roads, a bridge gone), or when something moves them off it (a retreat, a hand on the map). Those that fly or swim go straight; where no way over the land is found (across water), an army goes province to province and a tribe straight on, as before.
+- *Not yet:* messengers (a realm's orders) still travel at a set pace by distance and don't seek out the roads.
 
 **Changed after step 4 (the designer's call): no emigrant bands; rifts can be held off**
 - *Bands are warbands.* A band is the first fighting force of early peoples: it stays part of its town, village or tribe and comes home (the warbands and their sorties). Towns no longer send people off as "bands":

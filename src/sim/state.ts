@@ -36,6 +36,11 @@ export interface Tribe {
   x: number;
   y: number;
   /** Where it is heading, and its summer and winter grounds. */
+  /** The way it walks to its target (march.ts): its points, how far along, where it ends, the day it was worked out. */
+  way?: number[];
+  wayAt?: number;
+  wayTo?: [number, number];
+  wayDay?: number;
   target: Point | null;
   summer: Point;
   winter: Point;
@@ -234,6 +239,11 @@ export interface Army {
   heroes?: Hero[];
   /** Fighting a battle until this day (it holds where it is). */
   engagedUntil?: number;
+  /** The way it marches (march.ts): its points, how far along, where it ends, the day it was worked out. */
+  way?: number[];
+  wayAt?: number;
+  wayTo?: [number, number];
+  wayDay?: number;
 }
 
 /** A battle, for the map and the war's record (the full phased report comes with step 2). */

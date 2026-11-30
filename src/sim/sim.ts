@@ -1,5 +1,6 @@
 import { COVER_BRUSHES } from '../core/paint';
 import { fromTolerances, RANGE_KEYS, widen, type Ranges, type Tolerances, type TolKey } from '../core/habitat';
+import { marchDay } from './march';
 import { pctFactor, statsWithTraits, traitEffectOf, traitIdsOf } from './traitfx';
 import { raceMissing, SIZE_FOOD, type Library, type Profile, type Race, type Species } from '../core/library';
 import { hordesDay, monstersMonth } from './monsters';
@@ -835,7 +836,13 @@ function daily(sim: SimState, env: Env, info: Info, lib: Library): void {
     const k = cellOf(env, t.x, t.y);
     const slow = k >= 0 ? [1, 0.8, 0.6, 0.4, 0.3][env.mzone[k]] : 1;
     const stepKm = ri.speed * slow * (t.fed < 0.6 ? 0.7 : 1) * (k >= 0 ? WAYS[sim.way[k]].speed : 1);
-    if (d <= stepKm) {
+    // By the easiest way over the land, on the trails and roads where they help (march.ts); those
+    // who fly or swim go straight; where no way over the land is found, straight on as before.
+    const marched = ri.flies || ri.swims ? 'no way' : marchDay({ sim, env, cellAt: (x, y) => landCell(env, x, y), dist: (ax, ay, bx, by) => dist(env, ax, ay, bx, by) }, t, t.target.x, t.target.y, ri.speed * (t.fed < 0.6 ? 0.7 : 1));
+    if (marched === 'there') t.target = null;
+    else if (marched === 'walking') {
+      // (On its way.)
+    } else if (d <= stepKm) {
       t.x = t.target.x;
       t.y = t.target.y;
       t.target = null;
