@@ -2652,7 +2652,7 @@ export function createPeoples(d: PeoplesDeps): Peoples {
                 const im = st.imports!;
                 const eats = Math.max(1, st.pop * (ri?.need ?? 1));
                 const n = (v: number) => Math.round(v).toLocaleString();
-                const way = (m: string) => (m === 'land' ? 'over land' : m === 'river' ? 'by river' : m === 'sea' ? 'by sea' : m === 'herd' ? 'herds driven in from the grazing land' : 'as rent');
+                const way = (m: string) => (m === 'land' ? 'over land' : m === 'river' ? 'by river' : m === 'sea' ? 'by sea' : m === 'herd' ? 'herds driven in from the grazing land' : m === 'rail' ? 'by rail' : 'as rent');
                 const market = im.from.filter((f) => f[2] !== 'rent');
                 const how = [...new Set(market.map((f) => f[2]))].map(way).join(', ');
                 const rentFrom = new Set(im.from.filter((f) => f[2] === 'rent').map((f) => f[0])).size;

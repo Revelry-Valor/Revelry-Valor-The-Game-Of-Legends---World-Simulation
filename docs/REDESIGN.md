@@ -1421,6 +1421,15 @@ Food sets how many people the land can hold, and transport how far food can trav
 - *Shown:* a town's card says its fields run about 3 miles past its edge, the first 2 its gardens and dairy; a village site's hover says when it lies in a town's inner ring.
 - On the stand-in world over 80 years (from 40): 234 village sites, 38 of them in towns' inner rings, holding 290 people each against 180 elsewhere; towns 21,000 (19,000 before), the inner ring's yield feeding more of them. Herds bring in little yet (about 70 people's food a year): this tropical land has little grazing.
 
+**Built (step 6): tuning and the doc's open questions** (the designer's answers)
+- *Technology raises what farmers spare and how far grain goes* (rural.ts `surplusPerFarmer`, catchment.ts `landKmOf`):
+  - Surplus per farmer: a tenth with farming, 0.15 with the plough, a quarter with crop rotation (as before), then irrigation +0.05 (steadier harvests), selective breeding +0.03, the steam engine +0.10 (farm machines) and mana-working +0.10. With all of them, 0.53: about a third of the people can live in towns.
+  - Grain over land: about 15 km on foot and pack animals, 22 km with paved roads, 30 km with the wheel and carts (the same km costing less haulage); by railway (railways or mana rail) up to 300 km along the line itself, at a tenth of the cost. Herds walk in from 15 km beyond a town's grain reach (at least 30). On the card: "by rail".
+- *Firewood and fuel:* a town's need, met from the land in reach, as before; no woodland ring (ring 2 stays unmarked).
+- *Food needs by race:* each race has its own food need in rations (a medium-sized person eats 1). Choosing a size sets it (Tiny 0.3, Small 0.6, Medium 1, Large 1.6, Giant 3); it can be overwritten for a race hungrier or more frugal than its size. It sets how many the land feeds and what towns need. Races without one eat by their size, as before.
+- *Tick lengths:* kept: work, eating and the wild monthly; farmland, village sites, tiers, catchments, rent and market yearly.
+- On the stand-in world over 80 years (from 40): towns 23,400 (21,100 after step 5), countryside 59,000: about 28% in towns, as roads, carts and irrigation came in.
+
 **Built (the designer's ask): a population brush in the Peoples tab** (`populateProvince` in `sim/sim.ts`)
 - *To start a world further on:* while placing tribes and dawn cities, the map tool *Add* has a third choice, *People in provinces*: pick a race and how many people per province (none, 100 … 25,000, or an exact number), and whose people they are (the nearest clan of that race, or the selected tribe's or town's clan). Click a province, or drag across several, and each gets that many of the race living in its countryside.
 - It replaces the race's people already there (none clears them). They are laid over the province's land where the race can live: by farmland if the clan farms, else where the wild feeds most. Its wild folk become that many of the clan's culture, tongue and faith (as its nearest town or tribe), and the clan takes the province if no one holds it.

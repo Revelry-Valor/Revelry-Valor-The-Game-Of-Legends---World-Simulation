@@ -154,9 +154,17 @@ export function farmYear(c: RuralContext): FarmLayer {
  * 0.25. On poorer land farmers work more of it; how many it feeds is the land's, how much each spares
  * is the tools'.
  */
+/**
+ * What each farmer spares beyond their own food (REDESIGN.md, "Settlements and population", step 6):
+ * a tenth with farming alone, 0.15 with the plough, a quarter with the plough and crop rotation; then
+ * irrigation +0.05 (steadier harvests), selective breeding +0.03 (better seed and stock), the steam
+ * engine +0.10 (farm machines) and mana-working +0.10 (charmed fields).
+ */
+export const SURPLUS_BOOST = { irrigation: 0.05, breeding: 0.03, steam: 0.1, mana: 0.1 };
 export function surplusPerFarmer(t: FoodTech): number {
   if (!t.agriculture) return 0;
-  return t.plough && t.rotation ? 0.25 : t.plough ? 0.15 : 0.1;
+  const base = t.plough && t.rotation ? 0.25 : t.plough ? 0.15 : 0.1;
+  return base + (t.irrigation ? SURPLUS_BOOST.irrigation : 0) + (t.breeding ? SURPLUS_BOOST.breeding : 0) + (t.steam ? SURPLUS_BOOST.steam : 0) + (t.mana ? SURPLUS_BOOST.mana : 0);
 }
 
 /** How many people a province's land employs to grow its food (each growing their own and their surplus). */

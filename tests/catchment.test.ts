@@ -4,10 +4,10 @@ import { defaultLibrary } from '../src/core/libstore';
 import type { Library } from '../src/core/library';
 import { brushDefaults, type BrushId, type Stroke, type Surface } from '../src/core/paint';
 import { defaultSettings } from '../src/core/settings';
-import { catchmentYear, DEAL, deliverMonth, reachOf, RENT, surplusGoesTo, type CatchmentContext } from '../src/sim/catchment';
+import { CART_KM, catchmentYear, DEAL, deliverMonth, LAND_KM, landKmOf, reachOf, RENT, ROAD_KM, surplusGoesTo, type CatchmentContext } from '../src/sim/catchment';
 import { cropYear, newEconomy, PROVISIONS } from '../src/sim/economy';
 import { buildEnv, landCell, type Env } from '../src/sim/env';
-import { ALL_FOOD_TECH } from '../src/sim/food';
+import { ALL_FOOD_TECH, foodTechFrom } from '../src/sim/food';
 import { provAt } from '../src/sim/land';
 import { surplusPerFarmer, workersFor, type FarmLayer } from '../src/sim/rural';
 import { addDawnCity, newSim, stepDays } from '../src/sim/sim';
@@ -52,12 +52,17 @@ const harvest = (sim: SimState, p: number) => cropYear(env, env.prov.x[p], env.p
 
 describe('catchments and food competition (settlements and population, step 4)', () => {
   it('lets the land employ as many as grow its food, each sparing a tenth to a quarter more by their tools: the rest its surplus', () => {
-    expect(surplusPerFarmer({ ...ALL_FOOD_TECH, plough: false, rotation: false })).toBeCloseTo(0.1, 5);
-    expect(surplusPerFarmer({ ...ALL_FOOD_TECH, rotation: false })).toBeCloseTo(0.15, 5);
-    expect(surplusPerFarmer(ALL_FOOD_TECH)).toBeCloseTo(0.25, 5);
+    const dry = { ...ALL_FOOD_TECH, irrigation: false };
+    expect(surplusPerFarmer({ ...dry, plough: false, rotation: false })).toBeCloseTo(0.1, 5);
+    expect(surplusPerFarmer({ ...dry, rotation: false })).toBeCloseTo(0.15, 5);
+    expect(surplusPerFarmer(dry)).toBeCloseTo(0.25, 5);
     expect(surplusPerFarmer({ ...ALL_FOOD_TECH, agriculture: false })).toBe(0);
     // 1,250 people's food takes 1,000 farmers with the plough and rotation: 250 to spare.
-    expect(workersFor(1250, ALL_FOOD_TECH)).toBeCloseTo(1000, 5);
+    expect(workersFor(1250, dry)).toBeCloseTo(1000, 5);
+    // Step 6: irrigation +0.05, selective breeding +0.03, the steam engine +0.10, mana-working +0.10.
+    expect(surplusPerFarmer(ALL_FOOD_TECH)).toBeCloseTo(0.3, 5);
+    expect(surplusPerFarmer({ ...ALL_FOOD_TECH, breeding: true, steam: true, mana: true })).toBeCloseTo(0.53, 5);
+    expect(foodTechFrom((id) => ['agriculture', 'breeding', 'steam-engine', 'mana-working'].includes(id))).toMatchObject({ breeding: true, steam: true, mana: true });
   });
 
   it('reaches about 15 km over land, far along a river with boats, and across the sea with sailing', () => {
@@ -73,6 +78,27 @@ describe('catchments and food competition (settlements and population, step 4)',
     const cy = env.y0 + Math.floor(coast / env.w) * env.step;
     const port = reachOf(cctx(sim, layer(() => 1)), town(3, cx, cy, 1000, ['sailing']));
     expect([...port.values()].filter((r) => r.mode === 'sea').length).toBeGreaterThan(10);
+  });
+
+  it('carries grain further with roads and carts, and far along a railway (step 6)', () => {
+    const sim = newSim(env, 9);
+    const { x, y } = onRiver(1500);
+    const c = cctx(sim, layer(() => 1));
+    expect(landKmOf(c, town(1, x, y, 1000))).toBe(LAND_KM);
+    expect(landKmOf(c, town(1, x, y, 1000, ['roads']))).toBe(ROAD_KM);
+    expect(landKmOf(c, town(1, x, y, 1000, ['wheel']))).toBe(CART_KM);
+    const foot = reachOf(c, town(1, x, y, 1000));
+    const carts = reachOf(c, town(2, x, y, 1000, ['wheel']));
+    const landOf = (m: Map<number, { mode: string }>) => [...m.values()].filter((r) => r.mode === 'land').length;
+    expect(landOf(carts)).toBeGreaterThan(landOf(foot));
+    // A railway laid east from the town: provinces along it, up to 300 km, by rail.
+    const k = landCell(env, x, y);
+    for (let i = 0; i < 40; i++) sim.way[k + i] = 4;
+    const rail = reachOf(c, town(3, x, y, 1000, ['railways']));
+    const byRail = [...rail].filter(([, r]) => r.mode === 'rail');
+    expect(byRail.length).toBeGreaterThan(10);
+    for (const [p] of byRail) expect(Math.hypot(env.prov.x[p] - x, env.prov.y[p] - y)).toBeLessThan(300 + 2 * env.step);
+    expect(reachOf(c, town(4, x, y, 1000)).size).toBeLessThan(rail.size);
   });
 
   it('splits a province’s surplus among the towns reaching it by how cheaply each does, none past its need', () => {

@@ -27,6 +27,7 @@ import {
   RESOURCE_SOURCES,
   SENSES,
   SIZES,
+  SIZE_FOOD,
   SOCIAL,
   STAT_HINTS,
   STAT_KEYS,
@@ -488,7 +489,13 @@ export function showLibrary(app: App, world: World | null): () => void {
       'div',
       { class: 'lib-grid' },
       text('Race name', () => r.name, (v) => (r.name = v)),
-      select('Size', SIZES, () => r.size ?? '', (v) => (r.size = (v || null) as Race['size'])),
+      select('Size', SIZES, () => r.size ?? '', (v) => {
+        r.size = (v || null) as Race['size'];
+        // A size sets its food need (overwrite it below for a race that eats more or less than its size).
+        r.food = v ? SIZE_FOOD[v] : null;
+        window.setTimeout(renderEditor);
+      }),
+      num('Food needs', () => r.food ?? (r.size ? SIZE_FOOD[r.size] : null), (v) => (r.food = v), { unit: 'rations each', min: 0.05, max: 20, step: 0.05, hint: `What each of its people eats in a year, in rations (a medium-sized person eats 1). Choosing a size sets it (Tiny ${SIZE_FOOD.Tiny}, Small ${SIZE_FOOD.Small}, Medium 1, Large ${SIZE_FOOD.Large}, Giant ${SIZE_FOOD.Giant}); change it for a race hungrier or more frugal than its size. It sets how many its land feeds and how much its towns need.` }),
       num('Fighting age', () => r.fightingAge, (v) => (r.fightingAge = v), { unit: 'years', min: 0 }),
       num('Lifespan', () => r.lifespan, (v) => (r.lifespan = v), { unit: 'years', min: 0 }),
       statsGrid(r.stats, () => renderMissing()),

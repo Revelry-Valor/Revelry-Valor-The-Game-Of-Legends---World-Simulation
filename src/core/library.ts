@@ -42,6 +42,8 @@ export const STAT_HINTS: Partial<Record<StatKey, string>> = {
 };
 export type Stats = Record<StatKey, number | null>;
 export const SIZES = ['Tiny', 'Small', 'Medium', 'Large', 'Giant'] as const;
+/** What one of a size eats, in rations (a medium-sized person's yearly food is 1): a race's food need starts here, and can be set apart. */
+export const SIZE_FOOD: Record<string, number> = { Tiny: 0.3, Small: 0.6, Medium: 1, Large: 1.6, Giant: 3 };
 export type Size = (typeof SIZES)[number];
 
 export const emptyStats = (): Stats => Object.fromEntries(STAT_KEYS.map((k) => [k, null])) as Stats;
@@ -163,6 +165,8 @@ export interface Race {
   stats: Stats;
   fightingAge: number | null;
   lifespan: number | null;
+  /** Food each of its people eats, in rations (a medium-sized person 1); null: by its size (SIZE_FOOD). */
+  food?: number | null;
   affinity: string;
   affinity2: string;
   specialty: string;
@@ -500,7 +504,7 @@ export const emptyProfile = (): Profile => ({
   interbreeds: [],
 });
 
-export const newRace = (id: string, name: string): Race => ({ id, name, size: null, stats: emptyStats(), fightingAge: null, lifespan: null, affinity: '', affinity2: '', specialty: '', notes: '', addTraits: [], removeTraits: [], lifestyle: '', climates: [], living: emptyLiving() });
+export const newRace = (id: string, name: string): Race => ({ id, name, size: null, stats: emptyStats(), fightingAge: null, lifespan: null, food: null, affinity: '', affinity2: '', specialty: '', notes: '', addTraits: [], removeTraits: [], lifestyle: '', climates: [], living: emptyLiving() });
 export const newSpecies = (id: string, name: string, kind = ''): Species => ({ id, name, kind, setAside: false, traits: [], notes: '', profile: emptyProfile(), social: '', lifestyle: '', temperament: '', building: [], troops: '', races: [newRace(`${id}.1`, name)] });
 export const newBeast = (id: string, name: string): Beast => ({ id, name, kind: '', size: null, stats: emptyStats(), lifespan: null, traits: [], notes: '', profile: emptyProfile(), uses: [], resources: [], herding: '', hunting: null, domestication: null });
 export const newTrait = (id: string, name: string): Trait => ({ id, name, description: '', for: ['sentient', 'beast'], effects: [] });
@@ -602,7 +606,7 @@ export function readLibrary(raw: unknown): Library {
         temperament: str(x.temperament),
         building: strs(x.building),
         troops: str(x.troops),
-        races: arr(x.races, (r) => (hasId(r) ? { id: r.id as string, name: str(r.name), size: sizeOf(r.size), stats: readStats(r.stats), fightingAge: num(r.fightingAge), lifespan: num(r.lifespan), affinity: str(r.affinity), affinity2: str(r.affinity2), specialty: str(r.specialty), notes: str(r.notes), addTraits: strs(r.addTraits), removeTraits: strs(r.removeTraits), lifestyle: str(r.lifestyle), climates: nums(r.climates), living: readLiving(r.living) } : null)),
+        races: arr(x.races, (r) => (hasId(r) ? { id: r.id as string, name: str(r.name), size: sizeOf(r.size), stats: readStats(r.stats), fightingAge: num(r.fightingAge), lifespan: num(r.lifespan), food: num(r.food), affinity: str(r.affinity), affinity2: str(r.affinity2), specialty: str(r.specialty), notes: str(r.notes), addTraits: strs(r.addTraits), removeTraits: strs(r.removeTraits), lifestyle: str(r.lifestyle), climates: nums(r.climates), living: readLiving(r.living) } : null)),
       };
     }),
     beasts: arr(o.beasts, (x) => (hasId(x) ? { id: x.id as string, name: str(x.name), kind: str(x.kind), size: sizeOf(x.size), stats: readStats(x.stats), lifespan: num(x.lifespan), traits: strs(x.traits), notes: str(x.notes), profile: readProfile(x.profile), uses: strs(x.uses), resources: strs(x.resources), herding: str(x.herding), hunting: num(x.hunting), domestication: num(x.domestication) } : null)),

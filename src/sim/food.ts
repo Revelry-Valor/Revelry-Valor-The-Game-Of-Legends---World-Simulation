@@ -158,9 +158,14 @@ export interface FoodTech {
   irrigation: boolean;
   husbandry: boolean;
   fishing: boolean;
+  /** What lets each farmer spare more (rural.ts surplusPerFarmer): selective breeding, farm machines (the steam engine), mana-working. */
+  breeding?: boolean;
+  steam?: boolean;
+  mana?: boolean;
 }
+/** The classic farming kit, all of it (for what land can feed fully farmed): no breeding, machines or mana. */
 export const ALL_FOOD_TECH: FoodTech = { agriculture: true, plough: true, rotation: true, irrigation: true, husbandry: true, fishing: true };
-export const foodTechFrom = (has: (id: string) => boolean): FoodTech => ({ agriculture: has('agriculture'), plough: has('plough'), rotation: has('crop-rotation'), irrigation: has('irrigation'), husbandry: has('husbandry'), fishing: has('fishing') });
+export const foodTechFrom = (has: (id: string) => boolean): FoodTech => ({ agriculture: has('agriculture'), plough: has('plough'), rotation: has('crop-rotation'), irrigation: has('irrigation'), husbandry: has('husbandry'), fishing: has('fishing'), breeding: has('breeding'), steam: has('steam-engine'), mana: has('mana-working') });
 
 /** A province's food a year (rations), by source, with what its people know. */
 export interface ProvinceFood {

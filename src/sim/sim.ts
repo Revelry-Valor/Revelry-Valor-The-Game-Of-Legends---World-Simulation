@@ -1,6 +1,6 @@
 import { COVER_BRUSHES } from '../core/paint';
 import { fromTolerances, RANGE_KEYS, widen, type Ranges, type Tolerances, type TolKey } from '../core/habitat';
-import { raceMissing, type Library, type Profile, type Race, type Species } from '../core/library';
+import { raceMissing, SIZE_FOOD, type Library, type Profile, type Race, type Species } from '../core/library';
 import { hordesDay, monstersMonth } from './monsters';
 import { holdLayersYear } from './layerprovs';
 import { canLiveTogether, densityMonth, densityOf, seedDensity, type DensityRace } from './density';
@@ -86,7 +86,6 @@ export interface RaceInfo {
   traitEffect(target: string): number;
 }
 
-const SIZE_NEED: Record<string, number> = { Tiny: 0.3, Small: 0.6, Medium: 1, Large: 1.6, Giant: 3 };
 const MARTIAL_SHARE: Record<string, number> = { 'Men fight': 0.5, 'Women fight': 0.5, 'Everyone fights': 1, 'A warrior caste': 0.25, 'None (others fight for them)': 0.05 };
 
 /** The races that can take part: complete, and not set aside. */
@@ -124,7 +123,8 @@ export function raceInfo(lib: Library, raceId: string, cultureId = '', cultures:
     return {
       species,
       race,
-      need: SIZE_NEED[race.size ?? 'Medium'] ?? 1,
+      // What each eats: the race's own food need, else by its size.
+      need: race.food !== null && race.food !== undefined && race.food > 0 ? race.food : SIZE_FOOD[race.size ?? 'Medium'] ?? 1,
       speed: 15 * (speed / 30),
       range: 22 * Math.sqrt(Math.max(10, speed) / 30),
       births: (C / (0.8 * L)) * (traits.has('fertile') ? 1.4 : 1),

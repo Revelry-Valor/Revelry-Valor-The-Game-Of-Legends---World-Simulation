@@ -136,3 +136,18 @@ describe('children per family (the Library’s Life section)', () => {
     expect(raceInfo(lib, race.id)!.births).toBeCloseTo(two.births * 2.5, 6);
   });
 });
+
+describe('a race’s food needs (step 6)', () => {
+  it('eats by its size unless its own food need is set', () => {
+    const lib = defaultLibrary();
+    const race = lib.species.find((q) => q.name === 'Human')!.races[0];
+    race.food = null;
+    expect(raceInfo(lib, race.id)!.need).toBe(1);
+    race.size = 'Large';
+    expect(raceInfo(lib, race.id)!.need).toBe(1.6);
+    race.food = 2.2;
+    expect(raceInfo(lib, race.id)!.need).toBe(2.2);
+    const back = parseLibraryFile(libraryFile(lib)).species.find((q) => q.name === 'Human')!.races[0];
+    expect(back.food).toBe(2.2);
+  });
+});

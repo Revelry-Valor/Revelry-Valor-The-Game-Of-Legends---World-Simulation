@@ -50,6 +50,19 @@ import { FARM_SHARE, GRAZING_KM, MARKET, tierOf } from './tiers';
  */
 
 export const LAND_KM = 15;
+/**
+ * How far grain goes over land, by what a town knows (step 6): about 15 km on foot and pack
+ * animals, 22 on paved roads, 30 with the wheel and carts; and by railway (railways or mana rail)
+ * up to 300 km along the line, at a tenth of the cost of haulage.
+ */
+export const ROAD_KM = 22;
+export const CART_KM = 30;
+export const RAIL_KM = 300;
+const RAIL_COST = 0.1;
+/** A town's grain reach over land (km). */
+export function landKmOf(c: Pick<CatchmentContext, 'knows'>, st: Settlement): number {
+  return c.knows(st, 'wheel') || c.knows(st, 'carts') ? CART_KM : c.knows(st, 'roads') ? ROAD_KM : LAND_KM;
+}
 export const RIVER_KM = 150;
 export const SEA_KM = 600;
 /** What a km costs by river and by sea, against land (1); a port's loading and unloading (km of land). */
@@ -61,7 +74,7 @@ const HEADROOM = 1.1;
 /** Share of the country people its land can't employ who move to a town each year. */
 export const TO_TOWN = 0.2;
 
-export type Mode = 'land' | 'river' | 'sea' | 'rent' | 'herd';
+export type Mode = 'land' | 'river' | 'sea' | 'rent' | 'herd' | 'rail';
 export interface Imports {
   /** Rations a year drawn, and from where (province id, rations, how). */
   rations: number;
@@ -144,25 +157,56 @@ export function reachOf(c: CatchmentContext, st: Settlement): Map<number, { e: n
   const p0 = c.provAt(st.x, st.y);
   if (p0 < 0) return out;
   const radius = (p: number) => Math.sqrt(P.area[p] / Math.PI);
-  // Over land: grain from about 15 km; herds walk in from up to 30 (the grazing ring, tiers.ts).
+  // Over land: grain from about 15 km (more with roads and carts); herds walk in from 15 km further (the grazing ring, tiers.ts).
+  const landKm = landKmOf(c, st);
+  const grazeKm = Math.max(GRAZING_KM, landKm + 15);
   put(p0, 0, 'land');
   const seen = new Set([p0]);
   let front = [p0];
-  for (let step = 0; step < 3 && front.length; step++) {
+  for (let step = 0; step < 5 && front.length; step++) {
     const next: number[] = [];
     for (const p of front) for (let i = P.nbStart[p]; i < P.nbStart[p + 1]; i++) {
       const q = P.nb[i];
       if (seen.has(q) || P.kind[q] !== 0) continue;
       seen.add(q);
       const past = Math.max(0, c.dist(st.x, st.y, P.x[q], P.y[q]) - radius(q));
-      if (past <= LAND_KM) put(q, past, 'land');
-      else if (past <= GRAZING_KM) put(q, past, 'herd');
+      // (Its cost is the haulage it takes against the usual 15 km: carts and roads make the same km cheaper.)
+      if (past <= landKm) put(q, (past * LAND_KM) / landKm, 'land');
+      else if (past <= grazeKm) put(q, past, 'herd');
       else continue;
       next.push(q);
     }
     front = next;
   }
   const k = c.cellOf(st.x, st.y);
+  // By railway: along the line from the town (its own point on the rail, or right beside it), up to 300 km.
+  const way = c.sim.way;
+  if (k >= 0 && way && (c.knows(st, 'railways') || c.knows(st, 'mana-rail'))) {
+    const w = env.w;
+    const onRail = (q: number) => way[q] >= 4;
+    const starts = [k, k - 1, k + 1, k - w, k + w].filter((q) => q >= 0 && q < env.n && onRail(q));
+    const best = new Map<number, number>();
+    let front: number[] = starts;
+    for (const q of starts) best.set(q, 0);
+    while (front.length) {
+      const next: number[] = [];
+      for (const q of front) {
+        const i = q % w;
+        for (const n of [i > 0 ? q - 1 : -1, i < w - 1 ? q + 1 : -1, q - w, q + w, i > 0 ? q - w - 1 : -1, i < w - 1 ? q - w + 1 : -1, i > 0 ? q + w - 1 : -1, i < w - 1 ? q + w + 1 : -1]) {
+          if (n < 0 || n >= env.n || !onRail(n)) continue;
+          const d = best.get(q)! + env.step * (Math.abs(n - q) === 1 || Math.abs(n - q) === w ? 1 : Math.SQRT2);
+          if (d > RAIL_KM || d >= (best.get(n) ?? Infinity)) continue;
+          best.set(n, d);
+          next.push(n);
+        }
+      }
+      front = next;
+    }
+    for (const [q, d] of best) {
+      const p = P.of[q];
+      if (p >= 0 && P.kind[p] === 0) put(p, d * RAIL_COST, 'rail');
+    }
+  }
   // On the river: any of its points river, or right beside one (a river is marked only every few points).
   const freshNear = (k: number) => {
     if (env.fresh[k]) return true;
