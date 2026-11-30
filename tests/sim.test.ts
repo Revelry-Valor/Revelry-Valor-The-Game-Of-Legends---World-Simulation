@@ -6,7 +6,8 @@ import { defaultSettings } from '../src/core/settings';
 import { KM_PER_DEGREE } from '../src/core/units';
 import type { Library } from '../src/core/library';
 import { buildEnv, type Env } from '../src/sim/env';
-import { addDawnCity, addTribe, attractionFor, clanLand, eligibleRaces, newSim, placeStart, populateProvince, stepDays } from '../src/sim/sim';
+import { addDawnCity, addTribe, attractionFor, clanLand, eligibleRaces, newSim, placeStart, populateProvince, stepDays, techOutlook } from '../src/sim/sim';
+import { cultureOf } from '../src/sim/culture';
 import { countryOf } from '../src/sim/pops';
 import { DAYS_PER_YEAR, dateText, type Clan, type Hero, type RealmRelation, type Settlement, type SimState } from '../src/sim/state';
 import { fight, total, type Ground, type Side } from '../src/sim/battle';
@@ -1483,6 +1484,43 @@ describe('sieges, occupation and conquest', () => {
     expect(rel.memory).toBeGreaterThan(0);
     expect(Object.values(a.economy!.stores).reduce((n, v) => n + v, 0)).toBeGreaterThan(had);
     expect(sim.events.some((e) => /to keep its armies from its borders/.test(e.text))).toBe(true);
+  });
+
+  it('exchanges knowledge between friendly realms far apart: each capital teaches the other’s towns, arms only between allies', () => {
+    const { sim, c, a, b, A, B } = setup(741);
+    for (const x of [A, B]) {
+      const cu = cultureOf(sim, x.culture)!;
+      if (!cu.behaviours.includes('envoys')) cu.behaviours.push('envoys');
+    }
+    sim.routes = [];
+    a.techs = [...new Set([...(a.techs ?? []), 'writing', 'stone-tools', 'bows'])];
+    b.techs = (b.techs ?? []).filter((t) => !['writing', 'bows'].includes(t)).concat(['stone-tools', 'fire']);
+    b.techs = [...new Set(b.techs)];
+    // Something only b knows, so both have something to teach.
+    b.techs.push('pottery');
+    a.techs = a.techs.filter((t) => t !== 'pottery');
+    expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThan(220);
+    const chance = (id: string) => techOutlook(sim, env, lib, { settlement: b.id }).find((o) => o.tech.id === id);
+    const before = chance('writing');
+    expect(before?.how ?? 'discover').toBe('discover');
+    const key = A.id < B.id ? `${A.id}|${B.id}` : `${B.id}|${A.id}`;
+    const rel: RealmRelation = (sim.realmRelations![key] ??= { opinion: 0.5, memory: 0.3, pacts: [] });
+    for (let y = 0; y < 80 && !hasPact(sim, A.id, B.id, 'knowledge'); y++) {
+      rel.opinion = 0.5;
+      rel.pacts = rel.pacts.filter((p) => p.kind === 'knowledge');
+      politicsYear(c);
+    }
+    expect(hasPact(sim, A.id, B.id, 'knowledge')).toBe(true);
+    expect(sim.events.some((e) => /Scholars of/.test(e.text))).toBe(true);
+    // Now a's capital teaches b, far off.
+    const after = chance('writing');
+    expect(after?.how).toBe('learn');
+    expect(after!.chance).toBeGreaterThan(before?.chance ?? 0);
+    // The arts of war: not taught without a defensive pact; taught with one.
+    const bows = () => techOutlook(sim, env, lib, { settlement: b.id }).find((o) => o.tech.id === 'bows');
+    expect(bows()?.how ?? 'discover').toBe('discover');
+    rel.pacts.push({ kind: 'defence', since: sim.day });
+    expect(bows()?.how).toBe('learn');
   });
 
   it('swallows a vassal bled white, and frees a long-loyal one', () => {

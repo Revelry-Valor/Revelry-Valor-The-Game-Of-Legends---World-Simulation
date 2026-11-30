@@ -30,7 +30,13 @@ export interface TechContext {
   pushes?: (cultureId: string, techId: string, settlementId?: number) => boolean;
   /** Acceptance between two cultures (−1 … 1): people learn more readily from those they accept. */
   acceptance?: (a: string, b: string) => number;
+  /** Knowledge exchange (REDESIGN.md 8.5): the realms a realm shares its learning with, and whether two realms trust each other with the arts of war (a defensive pact). */
+  exchange?: (clan: number) => number[];
+  allied?: (a: number, b: number) => boolean;
 }
+
+/** A teacher from a realm one exchanges knowledge with teaches half as well again as a neighbour (scholars sent for it). */
+export const EXCHANGE_TEACH = 1.5;
 
 const startTech = (lib: Library, id: string) => lib.techs.find((t) => t.id === id)?.start ?? false;
 /** Whether a settlement knows a technology: every people's starting ones, and those it has learned. */
@@ -115,6 +121,8 @@ interface Holder {
   st?: Settlement;
   clan: number;
   culture: string;
+  /** Met by knowledge exchange (a partner realm's capital), not by being near. */
+  via?: 'exchange';
 }
 
 function holders(sim: SimState): Holder[] {
@@ -215,7 +223,16 @@ export function chanceOf(c: TechContext, t: Tech, h: Holder, near: Holder[], tie
   const discover = toHand(c, t, h) ? (base * practice(c, t, h) * need(t, h) * iq * writing * cf.discover * pushed) / (Math.pow(d, 1.3) * Math.max(1, tier)) : 0;
   // Contact: those near who know it teach it, kin and trading partners best.
   let teachers = 0;
-  for (const o of near) if (o.techs.includes(t.id)) teachers += o.clan === h.clan ? 1.5 : o.culture === h.culture ? 1 : 0.8 * (1 + 0.5 * (c.acceptance?.(h.culture, o.culture) ?? 0));
+  for (const o of near) {
+    if (!o.techs.includes(t.id)) continue;
+    // By exchange: the arts of war only between allies.
+    if (o.via === 'exchange') {
+      if (t.field === 'War' && !c.allied?.(h.clan, o.clan)) continue;
+      teachers += EXCHANGE_TEACH;
+      continue;
+    }
+    teachers += o.clan === h.clan ? 1.5 : o.culture === h.culture ? 1 : 0.8 * (1 + 0.5 * (c.acceptance?.(h.culture, o.culture) ?? 0));
+  }
   const learn = teachers > 0 && toHand(c, t, h) ? (0.18 * Math.min(4, teachers) * iq * cf.learn) / Math.pow(d, 0.7) : 0;
   return { discover, learn };
 }
@@ -228,7 +245,14 @@ function contacts(c: TechContext, h: Holder, all: Holder[]): Holder[] {
     if (r.a === h.id) partners.add(r.b);
     if (r.b === h.id) partners.add(r.a);
   }
-  return all.filter((o) => o !== h && ((o.kind === 'settlement' && partners.has(o.id)) || o.clan === h.clan || c.dist(o.x, o.y, h.x, h.y) < 220));
+  const out = all.filter((o) => o !== h && ((o.kind === 'settlement' && partners.has(o.id)) || o.clan === h.clan || c.dist(o.x, o.y, h.x, h.y) < 220));
+  // Knowledge exchange: the partner realms' capitals teach, however far (scholars sent both ways).
+  for (const x of c.exchange?.(h.clan) ?? []) {
+    const cap = sim.clans.find((q) => q.id === x)?.realm?.capital;
+    const o = all.find((q) => q.kind === 'settlement' && q.id === cap);
+    if (o && o !== h) out.push({ ...o, via: 'exchange' });
+  }
+  return out;
 }
 
 /** How many people it takes to keep a technology alive, by its depth in the tree. */

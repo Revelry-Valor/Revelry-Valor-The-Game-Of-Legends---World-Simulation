@@ -55,7 +55,7 @@ function relation(sim: SimState, a: number, b: number): RealmRelation {
 }
 export const hasPact = (sim: SimState, a: number, b: number, kind?: Pact['kind']) => !!relationOf(sim, a, b)?.pacts.some((p) => !kind || p.kind === kind);
 export const opinionWord = (v: number) => (v >= 0.5 ? 'friends' : v >= 0.2 ? 'cordial' : v > -0.2 ? 'neutral' : v > -0.5 ? 'cold' : 'hostile');
-export const PACT_NAMES: Record<Pact['kind'], string> = { peace: 'Non-aggression pact', defence: 'Defensive pact', trade: 'Trade agreement', marriage: 'Royal marriage', vassal: 'Vassalage', tributary: 'Tribute' };
+export const PACT_NAMES: Record<Pact['kind'], string> = { peace: 'Non-aggression pact', defence: 'Defensive pact', trade: 'Trade agreement', marriage: 'Royal marriage', vassal: 'Vassalage', tributary: 'Tribute', knowledge: 'Knowledge exchange' };
 
 const atWar = (sim: SimState, a: number, b: number) => !!sim.wars?.some((w) => w.ended === undefined && ((w.attackers.includes(a) && w.defenders.includes(b)) || (w.attackers.includes(b) && w.defenders.includes(a))));
 /** How a realm's warbands look on another's (multiplies hostility): pacts keep the peace, ill will and an ally's quarrel sharpen it. */
@@ -77,6 +77,26 @@ export function tradeFactor(sim: SimState, a: number, b: number): number {
   // An embargo: no trade at all.
   if (rel.embargo) return 0;
   return Math.max(0.2, (1 + 0.4 * rel.opinion) * (rel.pacts.some((p) => p.kind === 'trade') ? 1.4 : 1));
+}
+
+/** The realms a realm exchanges knowledge with (scholars sent both ways: tech.ts). */
+export function exchangePartners(sim: SimState, clan: number): number[] {
+  const out: number[] = [];
+  for (const [k, rel] of Object.entries(sim.realmRelations ?? {})) {
+    if (!rel.pacts.some((p) => p.kind === 'knowledge')) continue;
+    const [a, b] = k.split('|').map(Number);
+    if (a === clan) out.push(b);
+    else if (b === clan) out.push(a);
+  }
+  return out;
+}
+/** What one realm's capital knows that the other's doesn't (for a knowledge exchange to be worth making). */
+function knowsWhatOtherLacks(sim: SimState, lib: NationContext['lib'], A: Clan, B: Clan): boolean {
+  const ca = sim.settlements.find((s) => s.id === A.realm?.capital);
+  const cb = sim.settlements.find((s) => s.id === B.realm?.capital);
+  if (!ca || !cb) return false;
+  const lacks = (x: Settlement, y: Settlement) => (x.techs ?? []).some((t) => !knows(lib, y, t));
+  return lacks(ca, cb) && lacks(cb, ca);
 }
 
 /** A realm's warband went out against another's people: remembered; a betrayal if they had a pact (unless justified); the defender's allies take up its quarrel. */
@@ -517,7 +537,7 @@ function contacts(c: NationContext): [Clan, Clan][] {
 }
 
 /** Treaties warm opinion; a vassal resents its overlord a little. */
-const PACT_OPINION: Record<Pact['kind'], number> = { peace: 0.05, trade: 0.1, defence: 0.1, marriage: 0.15, vassal: -0.1, tributary: -0.1 };
+const PACT_OPINION: Record<Pact['kind'], number> = { peace: 0.05, trade: 0.1, defence: 0.1, marriage: 0.15, vassal: -0.1, tributary: -0.1, knowledge: 0.08 };
 /** Tribute past a tenth breeds resentment: the heavier, the more. */
 const tributeBite = (p: Pact) => (p.kind === 'vassal' || p.kind === 'tributary' ? -1.2 * Math.max(0, (p.rate ?? 0.1) - 0.1) : 0);
 
@@ -580,6 +600,13 @@ function diplomacyYear(c: PoliticsContext): [number, number][] {
     if (!has('peace') && rel.opinion >= 0.1 && c.rand() < 0.25) add('peace');
     else if (!has('trade') && !rel.embargo && rel.opinion >= 0.05 && tradeTies(sim, A.id, B.id) && c.rand() < 0.3) add('trade', canRoads && c.rand() < 0.5);
     else if (!has('defence') && settled && rel.opinion >= 0.35 && c.rand() < 0.15) add('defence', canRoads && c.rand() < 0.4);
+    else if (!has('knowledge') && settled && rel.opinion >= 0.3 && [A, B].some((x) => {
+      const cap = sim.settlements.find((s) => s.id === x.realm?.capital);
+      return !!cap && knows(lib, cap, 'writing');
+    }) && knowsWhatOtherLacks(sim, lib, A, B) && c.rand() < 0.12) {
+      add('knowledge');
+      c.log(`Scholars of ${name(A)} and ${name(B)} now go between their courts, each teaching what it knows.`, at?.x, at?.y);
+    }
     else if (!has('marriage') && rel.opinion >= 0.2 && cultureHas(sim, A, 'marriage-alliances') && cultureHas(sim, B, 'marriage-alliances') && hereditary(govOf(lib, A.realm?.gov ?? '')) && hereditary(govOf(lib, B.realm?.gov ?? '')) && c.rand() < 0.12) {
       add('marriage');
       rel.memory = Math.min(1, rel.memory + 0.15);

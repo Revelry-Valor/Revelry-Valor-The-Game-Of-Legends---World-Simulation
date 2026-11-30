@@ -26,7 +26,7 @@ import { identityYear } from './identity';
 import { historyTick } from './history';
 import { ensureLanguages, languagesTick, soundsFor } from './languages';
 import { ensureRealm, govOf, LAND_ENFORCE, nationsYear, tribalRule } from './nations';
-import { diplomacyFactor, noteAttack, politicsYear, spiesDay } from './politics';
+import { diplomacyFactor, exchangePartners, hasPact, noteAttack, politicsYear, spiesDay } from './politics';
 import { championMight, faithHostility, faithLoyalty, faithYear } from './faith';
 import { armiesDay, warsMonth, warsYear, type WarContext } from './wars';
 import { armsMight, canSettle, clanKnows, hasArchive, knows, outlook, techYear, wallsMight, type TechContext } from './tech';
@@ -806,6 +806,9 @@ function techContext(sim: SimState, env: Env, lib: Library): TechContext {
     culture: (id) => cultureFx(sim, id),
     acceptance: (a, b) => acceptance(sim, a, b),
     pushes: (cultureId, techId, settlementId) => pushes(sim, lib, cultureId, techId, settlementId),
+    // Knowledge exchange (politics.ts): the realms a realm shares its learning with; arms only between allies.
+    exchange: (clan) => exchangePartners(sim, clan),
+    allied: (a, b) => hasPact(sim, a, b, 'defence'),
   };
 }
 /** What a settlement or clan may come to next, with yearly chances (for the Peoples tab). */
