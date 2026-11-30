@@ -9,6 +9,7 @@ import { attraction } from '../src/sim/attraction';
 import { buildEnv, type Env } from '../src/sim/env';
 import { layerWays } from '../src/sim/layers';
 import { childrenPerFamily, raceInfo, wantsOf } from '../src/sim/sim';
+import { pctFactor, statsWithTraits, traitEffectOf } from '../src/sim/traitfx';
 
 const settings = defaultSettings({ widthKm: 3000, heightKm: 2000, northLatitude: 60, seed: 12 });
 const surface: Surface = { strokes: [], nextId: 1 };
@@ -149,5 +150,45 @@ describe('a race’s food needs (step 6)', () => {
     expect(raceInfo(lib, race.id)!.need).toBe(2.2);
     const back = parseLibraryFile(libraryFile(lib)).species.find((q) => q.name === 'Human')!.races[0];
     expect(back.food).toBe(2.2);
+  });
+});
+
+describe('trait effects at work (traitfx.ts)', () => {
+  it('adds stat bonuses and turns percentages and yes-effects into what the race does', () => {
+    const lib = defaultLibrary();
+    const sp = lib.species.find((q) => q.name === 'Human')!;
+    const race = sp.races.find((r) => r.name === 'Human')!;
+    const base = raceInfo(lib, race.id)!;
+    // Hardy: Constitution +3, Stamina +2: a little mightier.
+    race.addTraits.push('hardy');
+    const hardy = raceInfo(lib, race.id)!;
+    expect(hardy.might).toBeGreaterThan(base.might);
+    // Long-lived: Lifespan +100%: half the deaths a year, its births spread over the longer life.
+    race.addTraits = ['long-lived'];
+    const old = raceInfo(lib, race.id)!;
+    expect(old.deaths).toBeCloseTo(base.deaths / 2, 6);
+    expect(old.births).toBeCloseTo(base.births / 2, 6);
+    // Fertile: Offspring +40%.
+    race.addTraits = ['fertile'];
+    expect(raceInfo(lib, race.id)!.births).toBeCloseTo(base.births * 1.4, 6);
+    // Amphibious: Breathes water: crosses water, fishes half as well again.
+    race.addTraits = ['amphibious'];
+    const amph = raceInfo(lib, race.id)!;
+    expect(amph.swims).toBe(true);
+    expect(amph.fishFx).toBe(1.5);
+    // Herd-keeper herds better; Mountain-born crosses high mountains.
+    race.addTraits = ['herd-keeper', 'mountain-born'];
+    const hk = raceInfo(lib, race.id)!;
+    expect(hk.herdFx).toBe(1.3);
+    expect(hk.mountains).toBe(true);
+    // A trait of one's own: Food needs +50%, Learning speed +25%.
+    lib.traits.push({ id: 'big-eater', name: 'Big eater', description: '', for: ['sentient'], effects: [{ target: 'Food needs (%)', amount: 50 }, { target: 'Intelligence', amount: 4 }] });
+    race.addTraits = ['big-eater'];
+    const big = raceInfo(lib, race.id)!;
+    expect(big.need).toBeCloseTo(base.need * 1.5, 6);
+    expect(statsWithTraits(lib, sp, race).intelligence).toBe((race.stats.intelligence ?? 10) + 4);
+    expect(traitEffectOf(lib, sp, race, 'Food needs (%)')).toBe(50);
+    expect(pctFactor(25)).toBe(1.25);
+    expect(pctFactor(-500)).toBe(0.1);
   });
 });

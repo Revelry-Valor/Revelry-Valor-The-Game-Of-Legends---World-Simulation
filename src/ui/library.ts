@@ -96,22 +96,33 @@ import { fromTolerances, SCALES, type Range4, type RangeKey } from '../core/habi
  * are kept with the trait but not read by the simulation yet.
  */
 const EFFECT_HELP: Record<string, string> = {
-  'Heat tolerance': 'bears hotter seasons before a place grows hard to live in',
-  'Cold tolerance': 'bears colder seasons before a place grows hard to live in',
+  'Heat tolerance': 'bears hotter seasons before a place grows hard to live in (about 7 °F further a level)',
+  'Cold tolerance': 'bears colder seasons before a place grows hard to live in (about 16 °F further a level)',
+  'Wet tolerance': 'bears wetter country before it grows hard to live in',
+  'Dry tolerance': 'bears drier country before it grows hard to live in',
   'Altitude tolerance': 'lives higher up before a place grows hard to live in',
+  'Lifespan (%)': 'lives longer (or shorter): fewer deaths a year, and its children spread over a longer life',
+  'Offspring (%)': 'more children a family (or fewer): its numbers grow faster',
+  'Food needs (%)': 'each eats more (or less): the land feeds fewer (or more) of them, and towns need more (or less)',
+  'Learning speed (%)': 'learns and invents technology faster (or slower)',
+  'Mana sensitivity': 'drawn to dense mana, unsettled where it is thin',
   'Digs tunnels': 'can reach and settle the Underdark',
+  'Crosses high mountains': 'crosses and settles high mountains',
   'Flies between layers': 'at home on the sky islands; can reach them',
   'Lives in trees': 'at home in the canopy of giant trees',
+  'Breathes water': 'crosses water as if it were land, and fishes half as well again',
   'Sees in the dark': 'at home in the dark of the Underdark',
-  Seafaring: 'its culture leans to the sea: coasts draw it, fishing and sailing come easier',
+  'Herds animals': 'herds better: its towns’ herds give 30% more',
+  Seafaring: 'its cultures begin at home on the sea (seafaring), whatever their homeland',
 };
 /** Traits whose effect the simulation reads from the trait itself (by what it is). */
 const TRAIT_HELP: Record<string, string> = {
-  fertile: 'More children: its people are born 40% faster.',
   'mountain-born': 'Crosses high mountains and settles on mountainsides.',
   'mana-sensitive': 'Drawn to dense mana (and unsettled where it is thin).',
   adaptable: 'Its cultures come to bear climates past what their kind once could, over generations.',
 };
+/** Stats the simulation doesn't read yet (for the trait cards). */
+const UNUSED_STATS = new Set<string>(['wisdom', 'mana', 'stamina', 'leaping']);
 function traitHelp(t: Trait): string {
   const amount = (target: string, n: number) => (/\(%\)$/.test(target) ? `${n > 0 ? '+' : ''}${n}%` : n === 1 && !STAT_KEYS.some((k) => STAT_NAMES[k] === target) && !/tolerance/.test(target) ? 'yes' : `${n > 0 ? '+' : ''}${n}`);
   const statHint = (target: string) => {
@@ -123,7 +134,9 @@ function traitHelp(t: Trait): string {
   for (const e of t.effects) {
     const what = EFFECT_HELP[e.target];
     const stat = statHint(e.target);
-    lines.push(`• ${e.target} ${amount(e.target, e.amount)}: ${what ?? (stat ? `${stat.replace(/\.$/, '')} (kept for later: the simulation doesn’t add trait bonuses to stats yet)` : 'kept for later: the simulation doesn’t use this yet')}.`);
+    const k = STAT_KEYS.find((q) => STAT_NAMES[q] === e.target);
+    const statText = k ? `added to its ${e.target.toLowerCase()}${stat ? ` (${stat.replace(/\.$/, '').toLowerCase()})` : ''}${UNUSED_STATS.has(k) ? '; the simulation doesn’t use this stat yet' : ''}` : '';
+    lines.push(`• ${e.target} ${amount(e.target, e.amount)}: ${what ?? (statText || 'kept for later: the simulation doesn’t use this yet')}.`);
   }
   if (!t.effects.length && !TRAIT_HELP[t.id]) lines.push('No effects set.');
   return lines.join('\n');

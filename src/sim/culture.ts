@@ -4,6 +4,7 @@ import type { Env } from './env';
 import type { LiveCulture, Settlement, SimState, Tribe } from './state';
 import { clanKnows, knows } from './tech';
 import { acceptance } from './cultureChange';
+import { statsWithTraits, traitEffectOf } from './traitfx';
 
 /**
  * Living cultures (REDESIGN.md 8.4e, Phase 8 step 2).
@@ -57,13 +58,15 @@ function folkCulture(sim: SimState, lib: Library, env: Env, species: Species, ra
   const k = cellAt(env, x, y);
   const place = k >= 0 ? placeOf(env, k) : null;
   const harsh = place ? place.desert || place.cold : false;
-  const iq = race.stats.intelligence ?? 10;
-  const mana = species.traits.includes('mana-sensitive') || race.addTraits.includes('mana-sensitive');
+  const iq = statsWithTraits(lib, species, race).intelligence ?? 10;
+  const mana = species.traits.includes('mana-sensitive') || race.addTraits.includes('mana-sensitive') || traitEffectOf(lib, species, race, 'Mana sensitivity') > 0;
+  // A seafaring race (by its traits) is at home on the sea wherever its people begin.
+  const seafarers = traitEffectOf(lib, species, race, 'Seafaring') > 0;
   // Ethos: born of how and where it lives.
   const ethos = mana && rand() < 0.6 ? 'Mystic' : iq >= 14 && rand() < 0.5 ? 'Inventive' : harsh ? (rand() < 0.5 ? 'Stoic' : 'Warlike') : lifestyle === 'Nomadic' ? pick(['Warlike', 'Egalitarian', 'Stoic']) : lifestyle === 'Settled' ? pick(['Communal', 'Spiritual', 'Commercial']) : pick(['Communal', 'Spiritual', 'Warlike', 'Egalitarian']);
   const martial = lifestyle === 'Nomadic' || harsh ? pick(['Everyone fights', 'Men fight', 'Everyone fights']) : pick(['Men fight', 'Men fight', 'Women fight', 'Everyone fights', 'A warrior caste']);
   const lifestyles = lifestyle === 'Settled' ? ['Settled'] : lifestyle === 'Nomadic' ? ['Nomadic'] : [];
-  if (place?.coast) lifestyles.push('Seafaring');
+  if (place?.coast || seafarers) lifestyles.push('Seafaring');
   // The mild traditions its homeland already gives it.
   const traditions: LiveCulture['traditions'] = [];
   const give = (tid: string) => {
@@ -73,7 +76,7 @@ function folkCulture(sim: SimState, lib: Library, env: Env, species: Species, ra
   if (place?.hills) give('highlanders');
   if (place?.forest) give('woodland');
   if (place?.desert) give('desert-wanderers');
-  if (place?.coast) give('seafaring');
+  if (place?.coast || seafarers) give('seafaring');
   give(lifestyle === 'Settled' ? 'tillers' : 'hunters');
   give('clan-loyalty');
   const behaviours = lib.behaviours.filter((b) => ['oral-law', 'warbands'].includes(b.id) || (b.id === 'seasonal-migration' && lifestyle !== 'Settled')).map((b) => b.id);

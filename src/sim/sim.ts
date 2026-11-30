@@ -1,5 +1,6 @@
 import { COVER_BRUSHES } from '../core/paint';
 import { fromTolerances, RANGE_KEYS, widen, type Ranges, type Tolerances, type TolKey } from '../core/habitat';
+import { pctFactor, statsWithTraits, traitEffectOf, traitIdsOf } from './traitfx';
 import { raceMissing, SIZE_FOOD, type Library, type Profile, type Race, type Species } from '../core/library';
 import { hordesDay, monstersMonth } from './monsters';
 import { holdLayersYear } from './layerprovs';
@@ -17,7 +18,7 @@ import { economyMonth, newEconomy } from './economy';
 import { caravansDay, tradeMonth, type TradeContext } from './trade';
 import { WAYS, waysYear } from './ways';
 import { markThinned, thinned } from './thinned';
-import { cultureFx, cultureOf, cultureYear, ensureCulture, leanAt, leansOf, localYear, note, pushes, townFx, traditionsHere, type Leans } from './culture';
+import { cultureFx, cultureOf, cultureYear, ensureCulture, leanAt, leansOf, localYear, note, pushes, townFx, traditionsHere, type CultureFx, type Leans } from './culture';
 import { acceptance, cultureChangeYear, noteBetween, offshoot } from './cultureChange';
 import { coreDistanceOf, driftTick } from './drift';
 import { identityYear } from './identity';
@@ -66,6 +67,9 @@ export interface RaceInfo {
   /** Share of the people who work (the able adults). */
   workShare: number;
   might: number;
+  /** How well it fishes and herds (1 usual), by its traits. */
+  fishFx: number;
+  herdFx: number;
   /** Where it can go: high mountains, over water. */
   mountains: boolean;
   flies: boolean;
@@ -105,16 +109,21 @@ export function childrenPerFamily(p: Profile, size: Race['size'], lifespan: numb
   return Y > 0 ? (0.128 * O * 0.8 * lifespan) / Y : 0;
 }
 
+/** A town's culture's ways with its race's own gifts (traits that breathe water fish better; herd-keepers herd better). */
+const raceFx = (ri: RaceInfo, fx: CultureFx): CultureFx => (ri.fishFx === 1 && ri.herdFx === 1 ? fx : { ...fx, fish: fx.fish * ri.fishFx, herd: fx.herd * ri.herdFx });
+
 export function raceInfo(lib: Library, raceId: string, cultureId = '', cultures: LiveCulture[] = []): RaceInfo | null {
   for (const species of lib.species) {
     const race = species.races.find((r) => r.id === raceId);
     if (!race) continue;
-    const st = race.stats;
-    const L = race.lifespan ?? 70;
+    // Its stats with its traits' bonuses, and its traits' other effects (traitfx.ts).
+    const st = statsWithTraits(lib, species, race);
+    const fx = (target: string) => traitEffectOf(lib, species, race, target);
+    const L = (race.lifespan ?? 70) * pctFactor(fx('Lifespan (%)'));
     const A = race.fightingAge ?? 16;
     const p = species.profile;
-    const traits = new Set([...species.traits.filter((t) => !race.removeTraits.includes(t)), ...race.addTraits]);
-    const C = childrenPerFamily(p, race.size, L);
+    const traits = traitIdsOf(species, race);
+    const C = childrenPerFamily(p, race.size, race.lifespan ?? 70);
     const culture = cultures.find((c) => c.id === cultureId) ?? lib.cultures.find((c) => c.id === cultureId);
     const martial = culture?.martial ? MARTIAL_SHARE[culture.martial] ?? 0.5 : 0.5;
     const adultShare = Math.max(0.2, Math.min(0.65, (0.6 * L - A) / (0.8 * L)));
@@ -124,20 +133,23 @@ export function raceInfo(lib: Library, raceId: string, cultureId = '', cultures:
       species,
       race,
       // What each eats: the race's own food need, else by its size.
-      need: race.food !== null && race.food !== undefined && race.food > 0 ? race.food : SIZE_FOOD[race.size ?? 'Medium'] ?? 1,
+      need: (race.food !== null && race.food !== undefined && race.food > 0 ? race.food : SIZE_FOOD[race.size ?? 'Medium'] ?? 1) * pctFactor(fx('Food needs (%)')),
       speed: 15 * (speed / 30),
       range: 22 * Math.sqrt(Math.max(10, speed) / 30),
-      births: (C / (0.8 * L)) * (traits.has('fertile') ? 1.4 : 1),
+      // Children per family over a lifetime: a longer life spreads them thinner (Offspring % from traits: Fertile).
+      births: (C / (0.8 * L)) * pctFactor(fx('Offspring (%)')),
       deaths: 1 / (0.4 * L),
       warShare: adultShare * martial,
       workShare: Math.max(0.3, Math.min(0.7, adultShare * 1.2)),
       might: fight * (0.8 + 0.2 * ((st.willpower ?? 6) / 6)),
-      mountains: traits.has('mountain-born') || p.movement.includes('Mountain-adapted') || (st.climbing ?? 0) >= 20 || (st.flying ?? 0) > 0,
+      mountains: traits.has('mountain-born') || fx('Crosses high mountains') > 0 || p.movement.includes('Mountain-adapted') || (st.climbing ?? 0) >= 20 || (st.flying ?? 0) > 0,
       flies: (st.flying ?? 0) > 0,
-      swims: (st.swimming ?? 0) >= 40,
+      swims: (st.swimming ?? 0) >= 40 || fx('Breathes water') > 0,
+      fishFx: fx('Breathes water') > 0 ? 1.5 : 1,
+      herdFx: fx('Herds animals') > 0 ? 1.3 : 1,
       lifestyle: race.lifestyle || species.lifestyle || 'Semi-nomadic',
       attitude: p.attitude || 'Wary',
-      manaSensitive: traits.has('mana-sensitive'),
+      manaSensitive: traits.has('mana-sensitive') || fx('Mana sensitivity') > 0,
       lw: layerWays(lib, species, race),
       adaptable: race.living?.adaptable ? race.living.adaptable === 'Yes' : traits.has('adaptable'),
       leans: leansOf((cultures.find((c) => c.id === cultureId) ?? lib.cultures.find((c) => c.id === cultureId))?.traditions.filter((t) => t.level >= 0) ?? []),
@@ -146,11 +158,7 @@ export function raceInfo(lib: Library, raceId: string, cultureId = '', cultures:
         const q = (v: number | undefined) => Math.round((v ?? 0) * 4) / 4;
         return { heat: q(a?.heat), cold: q(a?.cold), wet: q(a?.wet), dry: q(a?.dry), altitude: q(a?.altitude) };
       })(),
-      traitEffect: (target) => {
-        let n = 0;
-        for (const id of traits) for (const e of lib.traits.find((t) => t.id === id)?.effects ?? []) if (e.target === target) n += e.amount;
-        return n;
-      },
+      traitEffect: fx,
     };
   }
   return null;
@@ -783,7 +791,13 @@ function techContext(sim: SimState, env: Env, lib: Library): TechContext {
     sim,
     env,
     lib,
-    intelligence: (race) => lib.species.flatMap((s) => s.races).find((r) => r.id === race)?.stats.intelligence ?? 10,
+    // Its intelligence with its traits' bonuses, times its learning speed (traitfx.ts).
+    intelligence: (race) => {
+      const sp = lib.species.find((s) => s.races.some((r) => r.id === race));
+      const r = sp?.races.find((q) => q.id === race);
+      if (!sp || !r) return 10;
+      return (statsWithTraits(lib, sp, r).intelligence ?? 10) * pctFactor(traitEffectOf(lib, sp, r, 'Learning speed (%)'));
+    },
     cellsNear: (x, y, r) => cellsNear(env, x, y, r),
     dist: (ax, ay, bx, by) => dist(env, ax, ay, bx, by),
     rand: () => rand(sim),
@@ -1166,7 +1180,7 @@ function monthly(sim: SimState, env: Env, lib: Library, info: Info): void {
       const near = mine.length
         ? () => [...new Set([st, ...mine].flatMap((q) => cellsNear(env, q.x, q.y, R)))]
         : (x: number, y: number, r: number) => cellsNear(env, x, y, r);
-      st.fed = economyMonth({ sim, env, st, need: ri.need, workShare: ri.workShare * (st.besieged ? 0.25 : 1), r: st.besieged ? Math.min(R, 3) : R, cellsNear: near, left, summer: localSummerAt(env, st.x, st.y, sim.day), wasSummer: localSummerAt(env, st.x, st.y, sim.day - DAYS_PER_MONTH), has: (id) => knows(lib, st, id), cfx: townFx(sim, st), monthsLeft: monthsLeft(env, st.x, st.y, sim.day), south: env.lat[Math.max(0, landCell(env, st.x, st.y))] < 0, year: Math.floor(sim.day / DAYS_PER_YEAR), ...(drawsFood(st) && tierOf(st) >= MARKET && !st.besieged ? { fieldKm: TIERS[tierOf(st)].footprint + TOWN_FIELDS_KM, fieldEdge: TIERS[tierOf(st)].footprint, farmShare: farmShareOf(st, st.pop * ri.need) } : {}), ...(mine.length ? { pop: st.pop + mine.reduce((n, q) => n + q.pop, 0), reachKey: mine.map((q) => q.id).join(',') } : {}) });
+      st.fed = economyMonth({ sim, env, st, need: ri.need, workShare: ri.workShare * (st.besieged ? 0.25 : 1), r: st.besieged ? Math.min(R, 3) : R, cellsNear: near, left, summer: localSummerAt(env, st.x, st.y, sim.day), wasSummer: localSummerAt(env, st.x, st.y, sim.day - DAYS_PER_MONTH), has: (id) => knows(lib, st, id), cfx: raceFx(ri, townFx(sim, st)), monthsLeft: monthsLeft(env, st.x, st.y, sim.day), south: env.lat[Math.max(0, landCell(env, st.x, st.y))] < 0, year: Math.floor(sim.day / DAYS_PER_YEAR), ...(drawsFood(st) && tierOf(st) >= MARKET && !st.besieged ? { fieldKm: TIERS[tierOf(st)].footprint + TOWN_FIELDS_KM, fieldEdge: TIERS[tierOf(st)].footprint, farmShare: farmShareOf(st, st.pop * ri.need) } : {}), ...(mine.length ? { pop: st.pop + mine.reduce((n, q) => n + q.pop, 0), reachKey: mine.map((q) => q.id).join(',') } : {}) });
     }
     // On another layer: less from the land below, and what the layer itself grows (layers.ts).
     if (st.layer && !town) {
