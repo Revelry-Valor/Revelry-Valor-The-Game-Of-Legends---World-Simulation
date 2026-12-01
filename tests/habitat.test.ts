@@ -116,6 +116,38 @@ describe('habitat ranges (the Library’s four-dot sliders)', () => {
     expect(lw.sky).toBe(true);
     expect(lw.alt!.max).toBe(skyPos(2));
   });
+
+  it('keeps where a people lives in one panel per race: a saved species-level environment is handed to its races, unchanged in effect', () => {
+    const lib = defaultLibrary();
+    // The starting library already holds it per race (Dwarves' altitude 4 was the species').
+    const dw = lib.species.find((q) => q.name === 'Dwarf')!;
+    expect(dw.profile.altitude).toBeNull();
+    expect(dw.races.every((r) => r.living.altitude === 4)).toBe(true);
+    // An older save, with the environment drawn on the species.
+    const sp = lib.species.find((q) => q.name === 'Human')!;
+    const old = JSON.parse(JSON.stringify(lib));
+    old.applied = old.applied.filter((a: string) => a !== 'habitat-1');
+    const osp = old.species.find((q: { name: string }) => q.name === 'Human');
+    osp.profile.ranges = { temp: human.temp };
+    osp.profile.covers = ['forest'];
+    osp.profile.layers = ['Underdark'];
+    osp.profile.needs = 'Sunlight';
+    osp.races[0].living.covers = ['grass'];
+    const up = parseLibraryFile(libraryFile(old));
+    const usp = up.species.find((q) => q.name === 'Human')!;
+    expect(usp.profile.ranges).toEqual({});
+    expect(usp.profile.covers).toEqual([]);
+    for (const r of usp.races) {
+      expect(r.living.ranges.temp).toEqual(human.temp);
+      expect(r.living.layers).toEqual(['Underdark']);
+      expect(r.living.needs).toBe('Sunlight');
+      expect(layerWays(up, usp, r).under).toBe(true);
+    }
+    // A race's own ground cover stands; the others take the species'.
+    expect(usp.races[0].living.covers).toEqual(['grass']);
+    if (usp.races[1]) expect(usp.races[1].living.covers).toEqual(['forest']);
+    expect(sp.races.length).toBe(usp.races.length);
+  });
 });
 
 describe('children per family (the Library’s Life section)', () => {

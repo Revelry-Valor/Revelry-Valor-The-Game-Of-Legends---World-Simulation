@@ -200,6 +200,9 @@ export interface RaceLiving {
   /** Its own preferred ground covers and mountain zones (empty: as the species). */
   covers: string[];
   heights: number[];
+  /** Its own preferred layers (empty: as the species), and special needs or benefits ('' as the species). */
+  layers: string[];
+  needs: string;
   /** How much fresh water it needs ('' Normal). */
   water: string;
   /** What draws it most (1 usual). */
@@ -210,7 +213,7 @@ export interface RaceLiving {
   always: string[];
 }
 
-export const emptyLiving = (): RaceLiving => ({ heat: null, cold: null, wet: null, dry: null, altitude: null, ranges: {}, covers: [], heights: [], water: '', priorities: { food: 1, water: 1, resources: 1, trade: 1 }, adaptable: '', always: [] });
+export const emptyLiving = (): RaceLiving => ({ heat: null, cold: null, wet: null, dry: null, altitude: null, ranges: {}, covers: [], heights: [], layers: [], needs: '', water: '', priorities: { food: 1, water: 1, resources: 1, trade: 1 }, adaptable: '', always: [] });
 
 export function readLiving(v: unknown): RaceLiving {
   const o = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>;
@@ -226,6 +229,8 @@ export function readLiving(v: unknown): RaceLiving {
     ranges: readRanges(o.ranges),
     covers: Array.isArray(o.covers) ? o.covers.filter((x): x is string => typeof x === 'string') : [],
     heights: Array.isArray(o.heights) ? o.heights.filter((x): x is number => typeof x === 'number') : [],
+    layers: Array.isArray(o.layers) ? o.layers.filter((x): x is string => typeof x === 'string') : [],
+    needs: typeof o.needs === 'string' ? o.needs : '',
     water: typeof o.water === 'string' && (WATER_NEEDS as readonly string[]).includes(o.water) ? o.water : '',
     priorities: { food: pri(pr.food), water: pri(pr.water), resources: pri(pr.resources), trade: pri(pr.trade) },
     adaptable: o.adaptable === 'Yes' || o.adaptable === 'No' ? o.adaptable : '',

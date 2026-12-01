@@ -161,7 +161,7 @@ export function layerWays(lib: Library, species: Species, race: Race): LayerWays
   const fx = new Set<string>();
   for (const id of ids) for (const e of lib.traits.find((t) => t.id === id)?.effects ?? []) if (e.amount > 0) fx.add(e.target);
   const p = species.profile;
-  const prefers = (l: string) => (p.layers ?? []).includes(l);
+  const prefers = (l: string) => (race.living?.layers?.length ? race.living.layers : p.layers ?? []).includes(l);
   const moves = (m: string) => (p.movement ?? []).includes(m);
   const digs = fx.has('Digs tunnels') || moves('Digs');
   const alt = race.living?.ranges?.alt ?? p.ranges?.alt;

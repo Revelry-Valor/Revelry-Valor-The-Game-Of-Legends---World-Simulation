@@ -38,7 +38,39 @@ export function defaultLibrary(): Library {
       }),
     };
   });
-  return cultureAdditions(livingDefaults(cloneLibrary({ format: LIBRARY_FORMAT, traits: START_TRAITS, resources: START_RESOURCES, species, beasts: START_BEASTS, techs: START_TECHS, behaviours: START_BEHAVIOURS, traditions: START_TRADITIONS, cultures: [], governments: START_GOVERNMENTS, tenets: START_TENETS, faiths: [], gods: [] })));
+  return cultureAdditions(oneHabitatPanel(livingDefaults(cloneLibrary({ format: LIBRARY_FORMAT, traits: START_TRAITS, resources: START_RESOURCES, species, beasts: START_BEASTS, techs: START_TECHS, behaviours: START_BEHAVIOURS, traditions: START_TRADITIONS, cultures: [], governments: START_GOVERNMENTS, tenets: START_TENETS, faiths: [], gods: [] }))));
+}
+
+/**
+ * Where a people lives is drawn once, per race (the Library's "Where it lives" panel): the
+ * species-level habitat (ranges, tolerances, ground cover, layer, special needs) is handed to each
+ * of its races that hadn't its own, then cleared, so nothing is left hidden behind the races'.
+ * Done once; what the peoples need from a place is unchanged by it.
+ */
+function oneHabitatPanel(lib: Library): Library {
+  const done = new Set(lib.applied ?? []);
+  if (done.has('habitat-1')) return lib;
+  for (const sp of lib.species) {
+    const p = sp.profile;
+    for (const r of sp.races) {
+      const L = (r.living ??= emptyLiving());
+      L.ranges ??= {};
+      for (const k of ['temp', 'rain', 'alt'] as const) if (!L.ranges[k] && p.ranges?.[k]) L.ranges[k] = { ...p.ranges[k]! };
+      for (const k of ['heat', 'cold', 'wet', 'dry', 'altitude'] as const) if (L[k] === null && p[k] !== null) L[k] = p[k];
+      if (!L.covers.length && p.covers.length) L.covers = p.covers.slice();
+      if (!L.layers.length && p.layers.length) L.layers = p.layers.slice();
+      if (!L.needs && p.needs) L.needs = p.needs;
+    }
+    if (sp.races.length) {
+      p.ranges = {};
+      p.heat = p.cold = p.wet = p.dry = p.altitude = null;
+      p.covers = [];
+      p.layers = [];
+      p.needs = '';
+    }
+  }
+  lib.applied = [...(lib.applied ?? []), 'habitat-1'];
+  return lib;
 }
 
 type Tol = Partial<Pick<RaceLiving, 'heat' | 'cold' | 'wet' | 'dry' | 'altitude'>>;
@@ -113,6 +145,7 @@ export function upgradeLibrary(raw: unknown): Library {
   }
   // Where its peoples live (step 2 of "Where peoples live"), filled in once where still unset.
   livingDefaults(lib);
+  oneHabitatPanel(lib);
   cultureAdditions(lib);
   // Cultures named their preferred government before there was a creator: link the name to the government.
   for (const c of lib.cultures) {

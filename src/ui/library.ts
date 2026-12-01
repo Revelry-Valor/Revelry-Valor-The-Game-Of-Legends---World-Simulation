@@ -443,7 +443,7 @@ export function showLibrary(app: App, world: World | null): () => void {
   };
 
   // Body, life, environment and relations: shared by species and beasts.
-  const profileSections = (p: Profile, sentient: boolean): HTMLElement[] => [
+  const profileSections = (p: Profile, sentient: boolean): HTMLElement[] => ([
     section(
       'Body',
       text('Build', () => p.build, (v) => (p.build = v), { hint: 'Shape and look, in a few words (e.g. stocky, long-limbed, serpentine).' }),
@@ -461,14 +461,7 @@ export function showLibrary(app: App, world: World | null): () => void {
       select('Active', ACTIVE, () => p.active, (v) => (p.active = v)),
     ),
     sentient
-      ? section(
-          'Environment',
-          h('p', { class: 'muted small lib-wide' }, `Where its races live (each race can draw its own). ${RANGE_LEAD}`),
-          ...(['temp', 'rain', 'alt'] as const).map((k) => rangeField(k, () => (p.ranges ??= {})[k], (v) => { p.ranges ??= {}; if (v) p.ranges[k] = v; else delete p.ranges[k]; }, () => fromTolerances({ heat: p.heat ?? 3, cold: p.cold ?? 3, wet: p.wet ?? 3, dry: p.dry ?? 3, altitude: p.altitude ?? 3 })[k], 'Not drawn yet: shown from its older tolerances. Move a dot to draw its own.', RANGE_HINT[k])),
-          multi('Preferred ground cover', COVER_BRUSHES, COVER_BRUSHES.map(coverName), () => p.covers, (v) => (p.covers = v)),
-          multi('Layer', LAYERS_PREF, LAYERS_PREF, () => p.layers, (v) => (p.layers = v)),
-          text('Special needs or benefits', () => p.needs, (v) => (p.needs = v), { hint: 'E.g. dense mana, near water, sunlight.' }),
-        )
+      ? null
       : section(
       'Environment',
       multi('Preferred climates', ZONE_INFO.map((_, i) => i), ZONE_NAMES, () => p.climates, (v) => (p.climates = v)),
@@ -488,7 +481,7 @@ export function showLibrary(app: App, world: World | null): () => void {
       pairs('Exceptions', () => p.attitudes.map((a) => ({ species: a.species, v: a.attitude })), (rows) => (p.attitudes = rows.map((r) => ({ species: r.species, attitude: r.v }))), 'attitude', 'Particular species it feels differently about.'),
       sentient ? pairs('Can have children with', () => p.interbreeds.map((a) => ({ species: a.species, v: a.result })), (rows) => (p.interbreeds = rows.map((r) => ({ species: r.species, result: r.v }))), 'text', 'And what the children are.') : null,
     ),
-  ];
+  ] as (HTMLElement | null)[]).filter((e): e is HTMLElement => !!e);
   const traitPicker = (label: string, forWho: 'sentient' | 'beast', get: () => string[], set: (v: string[]) => void, hint?: string) => {
     const ts = lib.traits.filter((t) => t.for.includes(forWho));
     return multi(label, ts.map((t) => t.id), ts.map((t) => t.name), get, set, `${hint ? `${hint} ` : ''}Rest the pointer on a trait for what it does.`, (id) => traitHelp(ts.find((t) => t.id === id)!));
@@ -532,11 +525,19 @@ export function showLibrary(app: App, world: World | null): () => void {
       select(label, PRI_VALUES, () => (L.priorities[key] === 1 ? '' : String(L.priorities[key])), (v) => (L.priorities[key] = v ? Number(v) : 1), { names: PRI_NAMES, blank: 'Usual', hint: what });
     const hasTrait = sp.traits.includes('adaptable') ? !r.removeTraits.includes('adaptable') : r.addTraits.includes('adaptable');
     return h('details', { class: 'lib-section lib-wide', open: true }, h('summary', {}, 'Where it lives'),
-      h('p', { class: 'muted small' }, `What this race needs from a place, and what draws it. ${RANGE_LEAD} A place failing its water need is off limits however rich. See them at work in View → Attraction.`),
+      h('p', { class: 'muted small' }, `Its whole environment, in one place: what this race needs from a place, and what draws it. ${RANGE_LEAD} A place failing its water need is off limits however rich. See them at work in View → Attraction.`),
+      sp.races.length > 1
+        ? h('button', { type: 'button', class: 'ghost small', title: 'Give every other race of the species this same environment (each can then be changed on its own).', onclick: () => {
+            for (const o of sp.races) if (o !== r) o.living = { ...JSON.parse(JSON.stringify(L)), always: o.living?.always ?? [] };
+            changed();
+          } }, 'Copy to the other races')
+        : null,
       h('div', { class: 'lib-grid' },
-        ...(['temp', 'rain', 'alt'] as const).map((k) => rangeField(k, () => (L.ranges ??= {})[k], (v) => { L.ranges ??= {}; if (v) L.ranges[k] = v; else delete L.ranges[k]; }, () => p.ranges?.[k] ?? fromTolerances({ heat: L.heat ?? p.heat ?? 3, cold: L.cold ?? p.cold ?? 3, wet: L.wet ?? p.wet ?? 3, dry: L.dry ?? p.dry ?? 3, altitude: L.altitude ?? p.altitude ?? 3 })[k], p.ranges?.[k] ? 'As the species (drawn there). Move a dot to give this race its own.' : 'As the species (not drawn yet: shown from the older tolerances). Move a dot to give this race its own.', RANGE_HINT[k])),
+        ...(['temp', 'rain', 'alt'] as const).map((k) => rangeField(k, () => (L.ranges ??= {})[k], (v) => { L.ranges ??= {}; if (v) L.ranges[k] = v; else delete L.ranges[k]; }, () => p.ranges?.[k] ?? fromTolerances({ heat: L.heat ?? p.heat ?? 3, cold: L.cold ?? p.cold ?? 3, wet: L.wet ?? p.wet ?? 3, dry: L.dry ?? p.dry ?? 3, altitude: L.altitude ?? p.altitude ?? 3 })[k], 'Not drawn yet: shown from its older tolerances. Move a dot to draw its own.', RANGE_HINT[k])),
         select('Fresh water it needs', WATER_NEEDS, () => L.water, (v) => (L.water = v), { blank: 'Normal', names: ['High: right by a river or lake', 'Normal: within a short walk (about 6 mi), or rain enough to live on', 'Low: within a long walk (about 19 mi), or some rain', 'None: it doesn’t drink'] }),
-        multi('Own preferred ground cover', COVER_BRUSHES, COVER_BRUSHES.map(coverName), () => L.covers, (v) => (L.covers = v), 'Leave empty to share the species’.'),
+        multi('Preferred ground cover', COVER_BRUSHES, COVER_BRUSHES.map(coverName), () => L.covers, (v) => (L.covers = v), 'Empty: no preference.'),
+        multi('Layer', LAYERS_PREF, LAYERS_PREF, () => (L.layers ??= []), (v) => (L.layers = v), 'The layers it makes its home: the Underdark, the treetops, the sky.'),
+        text('Special needs or benefits', () => L.needs ?? '', (v) => (L.needs = v), { hint: 'E.g. dense mana, near water, sunlight.' }),
         priField('food', 'Draws it: food', 'Wild food, game and fish.'),
         priField('water', 'Draws it: being by water', 'How much it prefers right by a river or lake over a walk away.'),
         priField('resources', 'Draws it: resources', 'Wood, stone, metals and the like.'),
