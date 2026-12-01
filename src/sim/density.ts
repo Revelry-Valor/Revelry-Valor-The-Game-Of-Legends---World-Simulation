@@ -132,7 +132,7 @@ export function densityMonth(c: DensityContext): void {
       fed[k] = f;
       const hc = r.hard ? r.hard(k) : 1;
       const births = (r.births / 12) * Math.min(1, f) * (f >= 1 ? 1.2 : 1) * (c.boost?.[k] ? 1.5 : 1) * hardBirths(hc);
-      const deaths = r.deaths / 12 + (f < 1 ? ((1 - f) * 0.6) / 12 : 0) + hardDeaths(hc) / 12;
+      const deaths = r.deaths / 12 + (f < 1 ? ((1 - f) * 0.6) / 12 : 0) + (r.deaths * hardDeaths(hc)) / 12;
       D[k] = P * (1 + births - deaths);
       // A last few, hungry, are gone (well fed, even a family or two at the edge holds on).
       if (D[k] < GONE && f < 1) D[k] = 0;

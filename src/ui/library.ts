@@ -314,7 +314,7 @@ export function showLibrary(app: App, world: World | null): () => void {
     rain: 'Rain in its wetter season against the left dots (too dry), in its drier season against the right (too wet).',
     alt: 'How high it lives, from the sea up past the peaks to the sky layers.',
   };
-  const RANGE_LEAD = 'Inner dots: where it lives comfortably (such places draw it). Outer dots: the most it survives; between the inner and outer dots life is harder (fewer births, more deaths), and past the outer dots much harder still, soon too harsh to live at all.';
+  const RANGE_LEAD = 'Inner dots: where it lives comfortably (such places draw it). Outer dots: the most it survives; between the inner and outer dots life is harder (fewer births, more deaths), and past the outer dots (the red) much harder still: they can live there, but barely hold their numbers, and few choose to go.';
   const select = (label: string, options: readonly string[], get: () => string, set: (v: string) => void, opts: { hint?: string; blank?: string; names?: string[] } = {}) => {
     const id = nextId();
     const sel = h('select', { id }, h('option', { value: '' }, opts.blank ?? '—'), ...options.map((o, i) => h('option', { value: o }, opts.names?.[i] ?? o))) as HTMLSelectElement;

@@ -3,7 +3,7 @@ import { computeClimate } from '../src/core/climate';
 import { defaultLibrary } from '../src/core/libstore';
 import { brushDefaults, type BrushId, type Stroke, type Surface } from '../src/core/paint';
 import { defaultSettings } from '../src/core/settings';
-import { attraction, CLIMATE_OFF, provinceAttraction, provinceLiving, rainFed, SHORT_WALK_KM, type Wants } from '../src/sim/attraction';
+import { attraction, provinceAttraction, provinceLiving, rainFed, SHORT_WALK_KM, type Wants } from '../src/sim/attraction';
 import { buildEnv, type Env } from '../src/sim/env';
 import { attractionFor, wantsOf, raceInfo } from '../src/sim/sim';
 
@@ -46,7 +46,7 @@ describe('where peoples live: requirements and attraction', () => {
     expect(attraction(env, w, by).score).toBeGreaterThan(0);
   });
 
-  it('holds places to a race’s tolerances: the further past, the harder, and far enough past, off limits however rich', () => {
+  it('holds places to a race’s tolerances: the further past, the harder, and far past, very hard but never off limits', () => {
     // The coldest land there is.
     const k = [...env.land.keys()].filter((q) => env.land[q]).sort((a, b) => Math.min(env.temp[0][a], env.temp[1][a]) - Math.min(env.temp[0][b], env.temp[1][b]))[0];
     expect(Math.min(env.temp[0][k], env.temp[1][k])).toBeLessThan(8);
@@ -55,7 +55,14 @@ describe('where peoples live: requirements and attraction', () => {
     expect(hardy.climate).toBe(1);
     expect(tender.climate).toBeLessThan(hardy.climate);
     expect(tender.harsh).toContain('too cold');
-    if (tender.climate < CLIMATE_OFF) expect(tender.off).toMatch(/too harsh/);
+    expect(tender.off).not.toMatch(/harsh/);
+    // Far past every limit (the sliders' red): very hard, yet still a place it can live.
+    const frail = attraction(env, { ...wants({ water: 'None' }), ranges: { temp: { min: 30, lo: 32, hi: 34, max: 36 }, rain: { min: 0, lo: 0, hi: 8, max: 8 }, alt: { min: 0, lo: 0, hi: 8, max: 8 } }, drawn: true }, k);
+    expect(frail.climate).toBeLessThan(0.05);
+    expect(frail.off).toBe('');
+    expect(frail.score).toBeGreaterThan(0);
+    const easy = attraction(env, { ...wants({ water: 'None' }), ranges: { temp: { min: -60, lo: -60, hi: 60, max: 60 }, rain: { min: 0, lo: 0, hi: 8, max: 8 }, alt: { min: 0, lo: 0, hi: 8, max: 8 } }, drawn: true }, k);
+    expect(frail.score).toBeLessThan(easy.score * 0.05);
     // Preferences add to the pulls, unwanted ones take a little away.
     const zone = env.zone![k];
     const by = [...env.fresh.keys()].find((q) => env.fresh[q] && env.land[q])!;

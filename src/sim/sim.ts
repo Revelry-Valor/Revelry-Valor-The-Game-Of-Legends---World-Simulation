@@ -460,7 +460,7 @@ function liveScore(env: Env, ri: RaceInfo, k: number, _cl?: { zone: Int8Array })
 }
 /**
  * How hard the climate is on a race at a point (attraction.ts): 1 within all its tolerances,
- * less the further past them (below 0.15 it wouldn't choose to live there at all).
+ * less the further past them (under about 0.6, past its survivable limits: very hard, but livable).
  */
 function climateAt(env: Env, ri: RaceInfo, k: number): number {
   if (k < 0) return 1;
@@ -1110,7 +1110,7 @@ function monthly(sim: SimState, env: Env, lib: Library, info: Info): void {
     // Past what they can bear (attraction.ts), fewer are born and more die.
     const hc = climateAt(env, ri, cellOf(env, t.x, t.y));
     const births = (ri.births / 12) * Math.min(1, f) * (f >= 1 ? 1.3 : 1) * cfx.births * hardBirths(hc);
-    const deaths = ri.deaths / 12 + (f < 1 ? ((1 - f) * 0.5 * cfx.famine) / 12 : 0) + hardDeaths(hc) / 12;
+    const deaths = ri.deaths / 12 + (f < 1 ? ((1 - f) * 0.5 * cfx.famine) / 12 : 0) + (ri.deaths * hardDeaths(hc)) / 12;
     const change = t.pop * (births - deaths);
     t.pop = Math.max(0, t.pop + change + (rand(sim) - 0.5) * 0.5);
     t.warband = Math.max(t.away, Math.round(t.pop * ri.warShare));
@@ -1207,7 +1207,7 @@ function monthly(sim: SimState, env: Env, lib: Library, info: Info): void {
     // Past what they can bear (attraction.ts), fewer are born and more die (walls and stores soften it a little).
     const hc = st.layer ? 1 : climateAt(env, ri, landCell(env, st.x, st.y));
     const births = (ri.births / 12) * 1.1 * Math.min(1, f) * (f >= 1 ? 1.3 : 1) * (0.85 + 0.15 * comfort) * scfx.births * hardBirths(hc);
-    const deaths = ri.deaths / 12 + (f < 1 ? ((1 - f) * 0.5 * scfx.famine) / 12 : 0) + (hardDeaths(hc) * 0.75) / 12;
+    const deaths = ri.deaths / 12 + (f < 1 ? ((1 - f) * 0.5 * scfx.famine) / 12 : 0) + (ri.deaths * hardDeaths(hc) * 0.75) / 12;
     st.pop = Math.max(0, st.pop + st.pop * (births - deaths));
     st.warband = Math.round(st.pop * ri.warShare * 0.6);
     useLand(sim, env, cells, st.clan, st);

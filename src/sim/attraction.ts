@@ -27,16 +27,18 @@ export { ALT, COLD, DRY, HEAT, levelNeeded, limitAt, WET, type Tolerances } from
  */
 
 /**
- * Hardship past a race's tolerance (step 3), from a place's climate factor (1 within all its
- * tolerances): births fall to half, and deaths rise, the harsher it is.
+ * Hardship past a race's comfort, from a place's climate factor (1 comfortable; about 0.6 at its
+ * survivable limits; toward 0 far past them), measured against the race's own rates: births fall
+ * (to three quarters at worst) and deaths rise (by a fifth at worst). At the survivable limits a
+ * well-fed people grows about half as fast as at home; far past them (the sliders' red) a
+ * well-fed people barely holds its numbers and any hunger shrinks it: hard, never impossible.
  */
-export const hardBirths = (climate: number) => 0.5 + 0.5 * Math.max(0, Math.min(1, climate));
-export const hardDeaths = (climate: number) => 0.08 * (1 - Math.max(0, Math.min(1, climate))) ** 2;
+export const hardBirths = (climate: number) => 0.75 + 0.25 * Math.max(0, Math.min(1, climate));
+/** Extra deaths, as a share of the race's usual deaths. */
+export const hardDeaths = (climate: number) => 0.2 * (1 - Math.max(0, Math.min(1, climate)));
 
 /** A short walk (km): people live no further than this from fresh water (wet country aside). */
 export const SHORT_WALK_KM = 10;
-/** Below this the climate is too harsh to try at all. */
-export const CLIMATE_OFF = 0.15;
 
 /** What a race asks of a place, and what draws it. */
 export interface Wants {
@@ -162,7 +164,6 @@ export function attraction(env: Env, w: Wants, k: number): Attraction {
   const pulls = Math.max(0, food * pri.food + prefer + resources * pri.resources + trade * pri.trade) + mana;
   const a: Attraction = { off: '', water, waterWhy, climate, harsh, food: food * pri.food, prefer, resources: resources * pri.resources, trade: trade * pri.trade, mana, score: water * climate * pulls };
   if (!water) a.off = waterWhy;
-  else if (climate < CLIMATE_OFF) a.off = `too harsh: ${harsh.join(', ')}`;
   if (a.off) a.score = -1;
   return a;
 }

@@ -5,7 +5,8 @@
  * - Inside the comfortable range a place is easy and draws them.
  * - Between it and the survivable limits life is harder the further out (fewer births, more
  *   deaths), up to about half as easy at the limit.
- * - Past the survivable limits it is much harder still, and soon too harsh to live at all.
+ * - Past the survivable limits it is much harder still, but never impossible: a well-fed people
+ *   barely holds its numbers there, and few choose to go.
  *
  * Temperature is in °C (a place's coldest season against the low end, its hottest against the
  * high end); rainfall and altitude are positions on named scales. The altitude scale runs on past

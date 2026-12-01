@@ -1622,7 +1622,7 @@ export function createPeoples(d: PeoplesDeps): Peoples {
         const ri = raceInfo(lib(), g.race, g.culture, s.cultures ?? []);
         if (!ri || !env) continue;
         const a = attraction(env, wantsOf(env, ri), landCell(env, g.x, g.y));
-        if (a.climate < 0.97) push('Hard country', `${g.name}: ${a.harsh.join(', ')} for its people (births ×${hardBirths(a.climate).toFixed(2)}, deaths +${(hardDeaths(a.climate) * 100).toFixed(1)}% a year); it adapts over the generations`);
+        if (a.climate < 0.97) push('Hard country', `${g.name}: ${a.harsh.join(', ')} for its people (births ×${hardBirths(a.climate).toFixed(2)}, deaths ×${(1 + hardDeaths(a.climate)).toFixed(2)}); it adapts over the generations`);
       }
       if (showTrade) for (const cv of s.caravans) {
         let dx = Math.abs(cv.x - x);

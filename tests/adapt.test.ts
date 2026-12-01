@@ -31,6 +31,12 @@ describe('hard country and adapting to it (step 3)', () => {
     expect(hardDeaths(1)).toBe(0);
     expect(hardBirths(0.3)).toBeLessThan(hardBirths(0.7));
     expect(hardDeaths(0.3)).toBeGreaterThan(hardDeaths(0.7));
+    // A well-fed people (births about 1.5 times deaths) grows about half as fast at its survivable
+    // limits (climate about 0.6), and far past them barely holds its numbers: never dies out for it.
+    const net = (c: number) => 1.5 * hardBirths(c) - (1 + hardDeaths(c));
+    expect(net(0.6) / net(1)).toBeGreaterThan(0.35);
+    expect(net(0.6) / net(1)).toBeLessThan(0.75);
+    expect(Math.abs(net(0))).toBeLessThan(0.1);
     // Families in the wild grow more slowly where the climate is hard on them.
     const k = Math.round((1000 - env.y0) / env.step) * env.w + Math.round((1500 - env.x0) / env.step);
     const run = (hard: number) => {
@@ -41,7 +47,7 @@ describe('hard country and adapting to it (step 3)', () => {
       for (let m = 0; m < 60; m++) densityMonth({ sim, env, left: new Float32Array(env.n).fill(5000), race: () => r });
       return sim.density.r.reduce((a, b) => a + b, 0);
     };
-    expect(run(0.3)).toBeLessThan(run(1) * 0.85);
+    expect(run(0.3)).toBeLessThan(run(1) * 0.95);
   });
 
   it('lets a culture living past its tolerance adapt over the generations, adaptable peoples faster, up to a limit', () => {
