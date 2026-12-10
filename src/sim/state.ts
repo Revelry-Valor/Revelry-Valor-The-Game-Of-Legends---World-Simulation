@@ -109,6 +109,13 @@ export interface Realm {
   highPrinces?: { house: string; name: string; since: number; was: string }[];
   /** Cultures it counts as its own besides its culture (identity.ts): those it holds close. */
   accepted?: string[];
+  /**
+   * Its laws on its land: races whose families may not settle there (they don't spread into its
+   * provinces; those already there stay), with the day each was passed and whether the author set it.
+   */
+  closedTo?: { race: string; since: number; byHand?: boolean }[];
+  /** Races the author has opened its land to by hand (it won't close it to them on its own). */
+  openTo?: string[];
 }
 
 /** Fighters by kind. */

@@ -62,6 +62,8 @@ export interface DensityContext {
    * spread into this month: how many more than it can feed (for tribes breaking off, sim.ts).
    */
   crowded?(race: string, p: number, surplus: number): void;
+  /** Whether a province's holder has closed its land to a race (its families may not spread in). */
+  closed?(race: string, p: number): boolean;
 }
 
 /** Below this many people, and hungry, a point's families are gone. */
@@ -303,6 +305,8 @@ export function spreadProvinces(c: DensityContext, r: DensityRace, D: Float32Arr
     const knows = !!r.knows?.(p);
     for (const q of nbs) {
       if (P.kind[q] !== 0 || !livable[q] || food[q] <= 0 || !Number.isFinite(P.rough[q])) continue;
+      // A realm's law keeping the race out of its land.
+      if (c.closed?.(raceId, q)) continue;
       const gap = fp - full(q);
       if (gap <= 0.05) continue;
       const dryShare = dryOnly[q] / livable[q];

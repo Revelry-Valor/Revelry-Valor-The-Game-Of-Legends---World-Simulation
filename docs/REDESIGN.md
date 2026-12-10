@@ -1506,6 +1506,14 @@ Such a camp draws a tribe little (water 0.35 or 0.3 against 1 by a river) and is
 
 The stand-in world has no tribes, so this is checked by tests only.
 
+**Built: step 5, a realm's law keeping other races out** (`sim/sim.ts` `landLawsYear`, `closeLand`; `sim/density.ts`; `ui/peoples.ts` realm card). A realm's land can be closed to a race (`Realm.closedTo`). That race's families don't spread into provinces the realm holds; those already there stay. A realm of the same race is never closed to its own people.
+
+- **Who passes it, on its own.** Each year, a settled realm (one with a capital, and rule beyond clans and tribes) closes its land to a race once that race's families are a good share of the countryside in its land. The share depends on its race's attitude to others in the Library: 15% for a wary race, 40% for an indifferent one. A welcoming race never does. Logged as "… closes its land to the …".
+- **The author's hand.** The realm card has an "Its land" section listing the races it's closed to (since when, and whether by your hand), with an Open button for each and a "Close its land to…" picker. A race you open it to stays open: the realm won't close its land to them on its own again.
+- **Within one realm.** People spreading into another lord's province belong to that lord from then on (a province's people are its holder's), as the designer asked.
+
+On the stand-in world no realm passed the law in 80 years: its realms are still chiefdoms of clans and tribes, and its peoples barely mix. The control was checked in the browser.
+
 **Designer's notes: towns on the coast**
 - A dawn city (or any town) stands exactly where it is dropped, right up to the painted coast; it no longer snaps to the nearest of the climate's points (10–20 km apart), which could pull it inland or refuse a drop by the sea. The page gives the simulation the painted land itself for this.
 - For its food, trade, roads and province, a town on the coast whose own climate point is sea uses the nearest land point by it.

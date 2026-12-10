@@ -1310,7 +1310,12 @@ function monthly(sim: SimState, env: Env, lib: Library, info: Info): void {
   if (!farmLayer(sim)) farmYear(ruralContext(sim, env, lib, info));
   addFarmFood(sim, left);
   const crowded: { race: string; p: number; surplus: number }[] = [];
-  densityMonth({ sim, env, left, race: (id) => densityRace(sim, env, lib, info, id), boost, crowded: (race, p, surplus) => crowded.push({ race, p, surplus }) });
+  const clanById = new Map(sim.clans.map((q) => [q.id, q]));
+  const closed = (race: string, p: number) => {
+    const holder = clanById.get(holderOf(sim, p));
+    return !!holder && holder.race !== race && !!holder.realm?.closedTo?.some((q) => q.race === race);
+  };
+  densityMonth({ sim, env, left, race: (id) => densityRace(sim, env, lib, info, id), boost, crowded: (race, p, surplus) => crowded.push({ race, p, surplus }), closed });
   breakOffTribes(sim, env, lib, crowded);
   sim.grudges = sim.grudges.filter((g) => g.until > sim.day);
   // Markets and caravans (trade.ts).
@@ -1788,6 +1793,7 @@ function popsYear(sim: SimState, env: Env, lib: Library, info: Info): void {
     return kin;
   });
   pioneersYear(sim, env, lib, info);
+  landLawsYear(sim, env, lib);
 }
 
 /** Months a province must stay crowded (more people than it feeds, nowhere emptier to go) before a tribe breaks off; how few and how many go. */
@@ -1847,6 +1853,57 @@ export function breakOffTribes(sim: SimState, env: Env, lib: Library, crowded: {
     log(sim, `Too many for the land: ${Math.round(n)} of the ${culture ? sim.cultures?.find((c) => c.id === culture)?.name ?? 'people' : 'people'} there set out as a new tribe, the ${t.name}, looking for land.`, x, y);
   }
   for (const key of [...m.keys()]) if (!now.has(key)) m.delete(key);
+}
+
+/** Share of the countryside in a realm's land a race's families must reach before it closes its land to them, by its race's attitude to others. */
+const CLOSE_AT: Record<string, number> = { Wary: 0.15, Indifferent: 0.4 };
+/**
+ * A realm's law keeping other races out of its land (REDESIGN.md, "Peoples spreading into new
+ * country", step 5): a settled realm (towns, and rule beyond clans and tribes) whose race is wary of
+ * others closes its land to a race once that race's families are a good share of its countryside
+ * (a wary race at 15%, an indifferent one at 40%; a welcoming race never does). Its families then
+ * spread no further into the realm's provinces; those already there stay. The author can open or
+ * close a realm's land by hand (closeLand), and those laws stand.
+ */
+export function landLawsYear(sim: SimState, env: Env, lib: Library): void {
+  const P = env.prov;
+  if (!P?.real) return;
+  for (const cn of sim.clans) {
+    const r = cn.realm;
+    if (!r || r.capital < 0 || tribalRule(lib, cn)) continue;
+    const at = CLOSE_AT[raceInfo(lib, cn.race)?.attitude ?? 'Wary'];
+    if (at === undefined) continue;
+    // The countryside in its land, by race.
+    const by = new Map<string, number>();
+    let all = 0;
+    for (let p = 0; p < P.count; p++) {
+      if (holderOf(sim, p) !== cn.id) continue;
+      for (const q of sim.country?.[String(P.ids[p])] ?? []) {
+        by.set(q.race, (by.get(q.race) ?? 0) + q.n);
+        all += q.n;
+      }
+    }
+    if (all < 100) continue;
+    for (const [race, n] of by) {
+      if (race === cn.race || n / all < at || r.closedTo?.some((q) => q.race === race)) continue;
+      // An open hand the author gave stays open.
+      if (r.openTo?.includes(race)) continue;
+      (r.closedTo ??= []).push({ race, since: sim.day });
+      const name = lib.species.flatMap((s) => s.races).find((q) => q.id === race)?.name ?? 'another people';
+      const seat = sim.settlements.find((q) => q.id === r.capital);
+      log(sim, `${cn.name} closes its land to the ${name}: no more of their families may settle there.`, seat?.x, seat?.y);
+    }
+  }
+}
+
+/** The author's hand: close (or open) a realm's land to a race. */
+export function closeLand(sim: SimState, clanId: number, race: string, close: boolean): void {
+  const r = sim.clans.find((q) => q.id === clanId)?.realm;
+  if (!r) return;
+  r.closedTo = (r.closedTo ?? []).filter((q) => q.race !== race);
+  r.openTo = (r.openTo ?? []).filter((q) => q !== race);
+  if (close) r.closedTo.push({ race, since: sim.day, byHand: true });
+  else r.openTo.push(race);
 }
 
 /** Pioneers must hold a dry province with at least this many people for this many years running for their culture to learn water skins. */

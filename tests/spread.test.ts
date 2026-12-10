@@ -6,8 +6,8 @@ import { generateProvinces, PROVINCE_DEFAULTS } from '../src/core/provinces';
 import { defaultSettings } from '../src/core/settings';
 import { densityMonth, densityOf, type DensityRace } from '../src/sim/density';
 import { buildEnv, type Env } from '../src/sim/env';
-import { attachProvinces } from '../src/sim/land';
-import { addDawnCity, breakOffTribes, newSim, pioneersYear, raceInfo, wantsOf } from '../src/sim/sim';
+import { attachProvinces, setHolder } from '../src/sim/land';
+import { addDawnCity, breakOffTribes, closeLand, landLawsYear, newSim, pioneersYear, raceInfo, wantsOf } from '../src/sim/sim';
 import { attraction } from '../src/sim/attraction';
 
 const settings = defaultSettings({ widthKm: 3000, heightKm: 2000, northLatitude: 45, seed: 12 });
@@ -222,5 +222,53 @@ describe('too many for the land: tribes breaking off (step 3)', () => {
     expect(t.clan).toBe(city.clan);
     expect(inP(D, p)).toBeCloseTo(800, 0);
     expect(sim.events.some((e) => /Too many for the land/.test(e.text))).toBe(true);
+  }, 120000);
+});
+
+describe('a realm’s law keeping other races out of its land (step 5)', () => {
+  it('stops families spreading into provinces whose holder has closed its land to their race', () => {
+    const P = env.prov;
+    const p = [...Array(P.count).keys()].find((q) => P.kind[q] === 0 && nbsOf(q).length >= 3 && Math.abs(P.x[q] - 1500) < 400)!;
+    const [shut, open] = nbsOf(p);
+    const sim = newSim(env, 6);
+    const D = densityOf(sim, env, 'r');
+    fill(D, p, 5000);
+    const r = race();
+    const food = Math.max(...D) * 1.15;
+    for (let m = 0; m < 6; m++) densityMonth({ sim, env, left: new Float32Array(env.n).fill(food), race: () => r, closed: (_race, q) => q === shut });
+    expect(inP(D, shut)).toBe(0);
+    expect(inP(D, open)).toBeGreaterThan(10);
+  }, 120000);
+
+  it('has a wary settled realm close its land to a race whose families grow numerous there; one the author opens stays open', () => {
+    const lib = defaultLibrary();
+    const sp = lib.species.find((s) => s.name === 'Human')!;
+    sp.profile.attitude = 'Wary';
+    const human = sp.races[0].id;
+    const elf = lib.species.find((s) => s.name === 'Elf')!.races[0].id;
+    const P = env.prov;
+    const p = [...Array(P.count).keys()].find((q) => P.kind[q] === 0 && Math.abs(P.x[q] - 1500) < 400)!;
+    const sim = newSim(env, 12);
+    const k0 = [...P.cells.subarray(P.start[p], P.start[p + 1])].find((k) => env.land[k])!;
+    const city = addDawnCity(sim, env, lib, human, env.x0 + (k0 % env.w) * env.step, env.y0 + Math.floor(k0 / env.w) * env.step, 800)!;
+    const clan = sim.clans.find((c) => c.id === city.clan)!;
+    clan.realm!.gov = lib.governments.find((g) => g.land !== 'Clans and tribes')!.id;
+    clan.realm!.capital = city.id;
+    setHolder(sim, env, p, clan.id);
+    const pops = (elves: number) => [{ race: human, culture: city.culture, language: '', faith: '', cls: 'commoner' as const, n: 1000 - elves }, { race: elf, culture: 'x', language: '', faith: '', cls: 'commoner' as const, n: elves }];
+    sim.country = { [String(P.ids[p])]: pops(100) };
+    landLawsYear(sim, env, lib);
+    expect(clan.realm!.closedTo ?? []).toHaveLength(0);
+    sim.country = { [String(P.ids[p])]: pops(250) };
+    landLawsYear(sim, env, lib);
+    expect(clan.realm!.closedTo?.map((q) => q.race)).toEqual([elf]);
+    expect(sim.events.some((e) => /closes its land to the/.test(e.text))).toBe(true);
+    // The author opens it: it stays open.
+    closeLand(sim, clan.id, elf, false);
+    landLawsYear(sim, env, lib);
+    expect(clan.realm!.closedTo ?? []).toHaveLength(0);
+    // And can close it by hand.
+    closeLand(sim, clan.id, elf, true);
+    expect(clan.realm!.closedTo?.[0].byHand).toBe(true);
   }, 120000);
 });

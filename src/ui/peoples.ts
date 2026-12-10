@@ -9,7 +9,7 @@ import { packSim, unpackSim, type PackedSim } from '../sim/pack';
 import { isFood, NEEDS, resInfoOf } from '../sim/economy';
 import { baseWorth } from '../sim/trade';
 import { bestWay, buildCost, knows, WAYS } from '../sim/ways';
-import { addDawnCity, addTribe, populateProvince, attractionFor, wantsOf, clanLand, eligibleRaces, log, moveSettlement, moveTribe, newSim, placeStart, raceInfo, removeSettlement, removeTribe, settlementTier, stepDays, techOutlook } from '../sim/sim';
+import { addDawnCity, closeLand, addTribe, populateProvince, attractionFor, wantsOf, clanLand, eligibleRaces, log, moveSettlement, moveTribe, newSim, placeStart, raceInfo, removeSettlement, removeTribe, settlementTier, stepDays, techOutlook } from '../sim/sim';
 import { clanKnows, hasArchive, keepers } from '../sim/tech';
 import { ALL_FOOD_TECH, foodTechFrom, provinceFood, provinceLand } from '../sim/food';
 import { farmLayer, villagesOf } from '../sim/rural';
@@ -1789,6 +1789,30 @@ export function createPeoples(d: PeoplesDeps): Peoples {
     return made ? `Culture: ${made.name} (from the Library).` : 'Culture: a folk culture will grow from its homeland and way of life (make one in the Library to choose it yourself).';
   };
   /** A realm: its government (parts), ruler, capital, centralization and how firmly it holds each town. */
+  /** A realm's law on its land: the races kept out, and the author's hand to open or close it. */
+  const landLaw = (cn: Clan): HTMLElement => {
+    const s = sim!;
+    const r = cn.realm!;
+    const shut = r.closedTo ?? [];
+    const others = [...new Set([...Object.keys(s.density ?? {}), ...s.clans.map((q) => q.race)])].filter((q) => q !== cn.race);
+    const set = (race: string, close: boolean) => {
+      closeLand(s, cn.id, race, close);
+      d.changed();
+      render();
+    };
+    return h('div', {},
+      h('div', { class: 'econ-head' }, 'Its land'),
+      shut.length
+        ? h('ul', { class: 'econ-list' }, ...shut.map((q) => h('li', {}, h('span', {}, `Closed to the ${raceName(q.race)}`, h('span', { class: 'muted' }, ` (since year ${yearOf(q.since)}${q.byHand ? ', by your hand' : ''})`)), h('button', { type: 'button', class: 'ghost small', onclick: () => set(q.race, false) }, 'Open'))))
+        : h('div', { class: 'muted' }, 'Open to all: any people’s families may settle in its land.'),
+      others.filter((q) => !shut.some((c) => c.race === q)).length
+        ? h('div', { class: 'field-row small' }, h('select', { 'aria-label': 'Close its land to', onchange: (e: Event) => { const v = (e.target as HTMLSelectElement).value; if (v) set(v, true); } },
+            h('option', { value: '' }, 'Close its land to…'),
+            ...others.filter((q) => !shut.some((c) => c.race === q)).map((q) => h('option', { value: q }, `the ${raceName(q)}`))))
+        : null,
+      h('div', { class: 'muted' }, 'Families of a race it is closed to don’t spread into its provinces (those already there stay). A realm wary of others closes its land on its own once a race’s families are a good share of its countryside; one you open stays open.'),
+    );
+  };
   const realmCard = (cn: Clan): HTMLElement => {
     const L = lib();
     const s = sim!;
@@ -1817,6 +1841,7 @@ export function createPeoples(d: PeoplesDeps): Peoples {
       h('div', { class: 'muted' }, pg ? `Its culture prefers: ${pg.name}${pref.hold ? ` (${pref.hold.toLowerCase()})` : ' (free to change)'}.` : 'Its culture has no preferred government: its conditions lead it (size, way of life, trade, the ways of rule it has learned).'),
       r && cultureOf(sim!, cn.culture) ? h('div', {}, `Its culture: the ${cultureOf(sim!, cn.culture)!.name}${r.accepted?.length ? `; also counts as its own the ${r.accepted.map((id) => cultureOf(sim!, id)?.name ?? '?').join(', the ')}` : ''}`, h('span', { class: 'muted' }, ' — accepted peoples share its privileges, so their elites have reason to take up its ways.')) : null,
       r ? h('div', {}, `Centralization: ${pct(r.centralization)}`, h('span', { class: 'muted' }, ' — how far its orders are felt; raised by writing, records, taxes, riders and roads.')) : null,
+      r ? landLaw(cn) : null,
       towns.length > 1 ? h('div', { class: 'econ-head' }, 'How firmly it holds its towns') : null,
       towns.length > 1 ? h('ul', { class: 'econ-list' }, ...towns.slice(0, 12).map((q) => h('li', { class: 'clickable', onclick: () => { selected = q.id; selectedRealm = null; render(); d.redraw(); } }, h('span', {}, q.name, q.id === r?.capital ? h('span', { class: 'muted' }, ' (capital)') : null, q.culture !== cn.culture && cultureOf(s, q.culture) ? h('span', { class: 'muted' }, ` · ${cultureOf(s, q.culture)!.name}`) : null), h('span', { class: 'num' }, pct(q.control ?? 0))))) : null,
       towns.length > 12 ? h('div', { class: 'muted' }, `…and ${towns.length - 12} more.`) : null,
