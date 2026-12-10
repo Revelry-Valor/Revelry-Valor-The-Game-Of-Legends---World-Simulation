@@ -57,6 +57,11 @@ export interface DensityContext {
   left: Float32Array;
   /** Points round a town (1): its pooled stores and market make life in the wild easier there. */
   boost?: Float32Array;
+  /**
+   * A province with more of a race's people than its food feeds, and no emptier neighbour to
+   * spread into this month: how many more than it can feed (for tribes breaking off, sim.ts).
+   */
+  crowded?(race: string, p: number, surplus: number): void;
 }
 
 /** Below this many people, and hungry, a point's families are gone. */
@@ -73,6 +78,8 @@ const PLANT_PART = 0.65;
  */
 const SPREAD = 0.02;
 const MAX_OUT = 0.06;
+/** Fuller than this (people over the food they find), with nowhere emptier to spread, a province is crowded: tribes break off. */
+const CROWDED = 1.1;
 /** Pioneers in dry country they don't know yet: how much slower they go in, and how hard life is there (a climate factor). */
 const PIONEER_RATE = 0.25;
 const PIONEER_HARD = 0.35;
@@ -222,7 +229,7 @@ export function densityMonth(c: DensityContext): void {
       D[k] -= gone;
     }
     for (let k = 0; k < n; k++) if (move[k]) D[k] += move[k];
-    if (Pv) spreadProvinces(c, r, D, ate);
+    if (Pv) spreadProvinces(c, r, D, ate, id);
   }
   // ---- Races that can't live together: the stronger presence pushes the weaker out ----
   for (let a = 0; a < races.length; a++) {
@@ -253,7 +260,7 @@ export function densityMonth(c: DensityContext): void {
  * race takes to it). A province with several peopled neighbours fills from all of them. Land the
  * race can't live on at all is not entered.
  */
-export function spreadProvinces(c: DensityContext, r: DensityRace, D: Float32Array, ate: Float32Array): void {
+export function spreadProvinces(c: DensityContext, r: DensityRace, D: Float32Array, ate: Float32Array, raceId = ''): void {
   const { sim, env, left } = c;
   const P = env.prov;
   const people = new Float64Array(P.count);
@@ -304,7 +311,11 @@ export function spreadProvinces(c: DensityContext, r: DensityRace, D: Float32Arr
       go.push([q, n]);
       total += n;
     }
-    if (!total) continue;
+    if (!total) {
+      // Too many for the land, and nowhere emptier to go: more than it feeds.
+      if (fp > CROWDED) c.crowded?.(raceId, p, people[p] * (1 - 1 / fp));
+      continue;
+    }
     const k = Math.min(1, (MAX_OUT * people[p]) / total);
     for (const [q, n] of go) {
       into[q] += n * k;

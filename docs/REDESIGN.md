@@ -1487,6 +1487,16 @@ Steps:
 
 On the stand-in world, one culture (the Torka) learned it within the first ten years. Its people in the steppe grew from 20 to about 300 over 40 years.
 
+**Built: step 3, too many for the land** (`sim/density.ts`, `sim/sim.ts` `breakOffTribes`). Each month, a province where a race's families are more than its food feeds (over 1.1 times; game counts), and that has no emptier neighbour to spread into, is crowded. Neighbours are full, are sea, or are land the race can't live on.
+
+- **After 6 months running crowded**, the extra people set out as a new tribe. That's the surplus over what the land feeds: at least 40, at most 600, and never more than 30% of the province's people.
+- **Whose tribe it is.** It belongs to the province's holder if that clan is of the same race and culture, else the nearest clan of that race and culture, else a new clan of that culture. It takes the province's mix of culture, language and faith.
+- **Where it starts and goes.** It sets out from where most of them live and looks for land as tribes do (`chooseGrounds`).
+- **Resetting.** A month not crowded starts the count again (the count isn't saved with the world).
+- **Logged** as "Too many for the land: … set out as a new tribe, the …, looking for land."
+
+On the stand-in world none broke off in 80 years: its land is far from full, so crowded provinces always had emptier neighbours to spread into. It shows on hemmed-in land: islands, valleys walled by mountains, or land boxed in by full neighbours.
+
 **Designer's notes: towns on the coast**
 - A dawn city (or any town) stands exactly where it is dropped, right up to the painted coast; it no longer snaps to the nearest of the climate's points (10–20 km apart), which could pull it inland or refuse a drop by the sea. The page gives the simulation the painted land itself for this.
 - For its food, trade, roads and province, a town on the coast whose own climate point is sea uses the nearest land point by it.

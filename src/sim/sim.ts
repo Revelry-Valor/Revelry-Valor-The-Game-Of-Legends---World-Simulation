@@ -1295,7 +1295,9 @@ function monthly(sim: SimState, env: Env, lib: Library, info: Info): void {
   // Farmed provinces: their land's food for the rural people living there (rural.ts).
   if (!farmLayer(sim)) farmYear(ruralContext(sim, env, lib, info));
   addFarmFood(sim, left);
-  densityMonth({ sim, env, left, race: (id) => densityRace(sim, env, lib, info, id), boost });
+  const crowded: { race: string; p: number; surplus: number }[] = [];
+  densityMonth({ sim, env, left, race: (id) => densityRace(sim, env, lib, info, id), boost, crowded: (race, p, surplus) => crowded.push({ race, p, surplus }) });
+  breakOffTribes(sim, env, lib, crowded);
   sim.grudges = sim.grudges.filter((g) => g.until > sim.day);
   // Markets and caravans (trade.ts).
   tradeMonth(tradeContext(sim, env, lib, info));
@@ -1772,6 +1774,65 @@ function popsYear(sim: SimState, env: Env, lib: Library, info: Info): void {
     return kin;
   });
   pioneersYear(sim, env, lib, info);
+}
+
+/** Months a province must stay crowded (more people than it feeds, nowhere emptier to go) before a tribe breaks off; how few and how many go. */
+const CROWDED_MONTHS = 6;
+const BREAK_MIN = 40;
+const BREAK_MAX = 600;
+/** Months each province has been crowded, by race (not saved: it starts again on loading). */
+const crowdedFor = new WeakMap<SimState, Map<string, number>>();
+/**
+ * Too many for the land (REDESIGN.md, "Peoples spreading into new country", step 3): where a
+ * province's families have been more than its food feeds for months, with no emptier neighbour to
+ * spread into, the extra people set out as a tribe of their clan and culture, looking for land.
+ */
+export function breakOffTribes(sim: SimState, env: Env, lib: Library, crowded: { race: string; p: number; surplus: number }[]): void {
+  const P = env.prov;
+  let m = crowdedFor.get(sim);
+  if (!m) crowdedFor.set(sim, (m = new Map()));
+  const now = new Set<string>();
+  for (const { race, p, surplus } of crowded) {
+    const key = `${race}|${P.ids[p]}`;
+    now.add(key);
+    const months = (m.get(key) ?? 0) + 1;
+    m.set(key, months);
+    if (months < CROWDED_MONTHS) continue;
+    const D = sim.density?.[race];
+    if (!D) continue;
+    const cells = [...P.cells.subarray(P.start[p], P.start[p + 1])].filter((k) => env.land[k] && D[k] > 0);
+    const people = cells.reduce((a, k) => a + D[k], 0);
+    const n = Math.min(BREAK_MAX, people * 0.3, Math.max(surplus, BREAK_MIN));
+    if (n < BREAK_MIN || people - n < BREAK_MIN) continue;
+    // Whose they are: the province's people of that race (their culture), and the clan of it.
+    const mine = (sim.country?.[String(P.ids[p])] ?? []).filter((q) => q.race === race);
+    const culture = mine.length ? mainOf(mine, 'culture') : '';
+    const holder = holderOf(sim, p);
+    const byDist = (c: Clan) => {
+      const near = [...sim.settlements.filter((q) => !q.ruined && q.clan === c.id), ...sim.tribes.filter((t) => t.clan === c.id)];
+      return Math.min(Infinity, ...near.map((q) => dist(env, q.x, q.y, P.x[p], P.y[p])));
+    };
+    const kin = sim.clans.filter((c) => c.race === race && (!culture || c.culture === culture));
+    const clan = kin.find((c) => c.id === holder) ?? kin.sort((a, b) => byDist(a) - byDist(b))[0];
+    // They set out from where the most of them are.
+    const from = cells.reduce((a, b) => (D[b] > D[a] ? b : a));
+    const x = env.x0 + (from % env.w) * env.step;
+    const y = env.y0 + Math.floor(from / env.w) * env.step;
+    const pops = fromCountry(sim, env, p, race, n, null);
+    const t = addTribe(sim, env, lib, race, x, y, clan?.id ?? -1, Math.round(n));
+    if (!t) continue;
+    if (!clan && culture) {
+      // A new clan of their own culture.
+      t.culture = culture;
+      const nc = sim.clans.find((c) => c.id === t.clan);
+      if (nc) nc.culture = culture;
+    }
+    if (pops.length) startPops(sim, t, pops);
+    for (const k of cells) D[k] *= 1 - n / people;
+    m.delete(key);
+    log(sim, `Too many for the land: ${Math.round(n)} of the ${culture ? sim.cultures?.find((c) => c.id === culture)?.name ?? 'people' : 'people'} there set out as a new tribe, the ${t.name}, looking for land.`, x, y);
+  }
+  for (const key of [...m.keys()]) if (!now.has(key)) m.delete(key);
 }
 
 /** Pioneers must hold a dry province with at least this many people for this many years running for their culture to learn water skins. */

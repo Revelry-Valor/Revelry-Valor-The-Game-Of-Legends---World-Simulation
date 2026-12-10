@@ -7,7 +7,7 @@ import { defaultSettings } from '../src/core/settings';
 import { densityMonth, densityOf, type DensityRace } from '../src/sim/density';
 import { buildEnv, type Env } from '../src/sim/env';
 import { attachProvinces } from '../src/sim/land';
-import { addDawnCity, newSim, pioneersYear, raceInfo, wantsOf } from '../src/sim/sim';
+import { addDawnCity, breakOffTribes, newSim, pioneersYear, raceInfo, wantsOf } from '../src/sim/sim';
 import { attraction } from '../src/sim/attraction';
 
 const settings = defaultSettings({ widthKm: 3000, heightKm: 2000, northLatitude: 45, seed: 12 });
@@ -166,5 +166,61 @@ describe('pioneers in dry country, and learning water skins (step 2)', () => {
     sim.clans.push({ ...sim.clans[0], id: 9999, culture: 'other', techs: ['water-skins'] });
     pioneersYear(sim, env, lib, info);
     expect(sim.cultures!.find((c) => c.id === 'other')!.ways?.dry).toBeDefined();
+  }, 120000);
+});
+
+describe('too many for the land: tribes breaking off (step 3)', () => {
+  const cellsOf = (p: number) => [...env.prov.cells.subarray(env.prov.start[p], env.prov.start[p + 1])].filter((k) => env.land[k]);
+  it('reports a province with more people than it feeds and nowhere to spread as crowded (not one that can spread)', () => {
+    const P = env.prov;
+    const p = [...Array(P.count).keys()].find((q) => P.kind[q] === 0 && Math.abs(P.x[q] - 1500) < 400)!;
+    const sim = newSim(env, 4);
+    // No game: only the plant food given.
+    for (const b of Object.keys(sim.beasts)) sim.beasts[b].fill(0);
+    const D = densityOf(sim, env, 'r');
+    fill(D, p, 3000);
+    const food = (3000 / cellsOf(p).length) * 0.1;
+    const seen: number[] = [];
+    // Only this province is land it can live on: nowhere to go.
+    const shut: DensityRace = { ...race(), live: (k) => (env.prov.of[k] === p && env.land[k] ? 1 : -1) };
+    densityMonth({ sim, env, left: new Float32Array(env.n).fill(food), race: () => shut, crowded: (_r, q, n) => q === p && seen.push(n) });
+    expect(seen.length).toBe(1);
+    expect(seen[0]).toBeGreaterThan(300);
+    // With empty land round it, they spread instead.
+    const open: number[] = [];
+    const sim2 = newSim(env, 4);
+    for (const b of Object.keys(sim2.beasts)) sim2.beasts[b].fill(0);
+    fill(densityOf(sim2, env, 'r'), p, 3000);
+    densityMonth({ sim: sim2, env, left: new Float32Array(env.n).fill(food), race: () => race(), crowded: (_r, q, n) => q === p && open.push(n) });
+    expect(open.length).toBe(0);
+  }, 120000);
+
+  it('sends the extra people off as a tribe of their clan and culture once crowded for months', () => {
+    const lib = defaultLibrary();
+    const human = lib.species.find((s) => s.name === 'Human')!.races[0].id;
+    const P = env.prov;
+    const p = [...Array(P.count).keys()].find((q) => P.kind[q] === 0 && Math.abs(P.x[q] - 1500) < 400)!;
+    const sim = newSim(env, 11);
+    const k0 = cellsOf(p)[0];
+    const city = addDawnCity(sim, env, lib, human, env.x0 + (k0 % env.w) * env.step, env.y0 + Math.floor(k0 / env.w) * env.step, 800)!;
+    const D = densityOf(sim, env, human);
+    fill(D, p, 1000);
+    sim.country = { [String(P.ids[p])]: [{ race: human, culture: city.culture, language: '', faith: '', cls: 'commoner', n: 1000 }] };
+    const tribes = () => sim.tribes.length;
+    const before = tribes();
+    for (let m = 0; m < 5; m++) breakOffTribes(sim, env, lib, [{ race: human, p, surplus: 200 }]);
+    expect(tribes()).toBe(before);
+    // A month not crowded starts the count again.
+    breakOffTribes(sim, env, lib, []);
+    for (let m = 0; m < 5; m++) breakOffTribes(sim, env, lib, [{ race: human, p, surplus: 200 }]);
+    expect(tribes()).toBe(before);
+    breakOffTribes(sim, env, lib, [{ race: human, p, surplus: 200 }]);
+    expect(tribes()).toBe(before + 1);
+    const t = sim.tribes[sim.tribes.length - 1];
+    expect(t.pop).toBe(200);
+    expect(t.culture).toBe(city.culture);
+    expect(t.clan).toBe(city.clan);
+    expect(inP(D, p)).toBeCloseTo(800, 0);
+    expect(sim.events.some((e) => /Too many for the land/.test(e.text))).toBe(true);
   }, 120000);
 });
