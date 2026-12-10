@@ -178,6 +178,8 @@ function practice(c: TechContext, t: Tech, h: Holder): number {
   const food = tribe ? 1 : gather + hunt + farm + herd + fish;
   switch (t.id) {
     case 'agriculture': return gather * 3 + 0.15;
+    // Learned only by holding on in dry country (density.ts pioneers), or from those who know it.
+    case 'water-skins': return 0;
     case 'husbandry': return hunt * 2.5 + 0.1;
     case 'fishing': return byWater ? 0.8 + fish * 2 : 0;
     case 'preserving': return (hunt + fish) * 2 + 0.2;

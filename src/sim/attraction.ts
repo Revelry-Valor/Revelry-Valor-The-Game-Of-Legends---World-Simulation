@@ -57,6 +57,8 @@ export interface Wants {
   passable(k: number): boolean;
   /** How much fresh water it needs: High, Normal, Low or None (see WATER). */
   water?: string;
+  /** It knows water skins (its culture learned to live in dry country): WATER_SKINS. */
+  dryWays?: boolean;
   /** What draws it most: food, water, resources and trade, each 0 to 2 (1 usual). */
   priorities?: { food: number; water: number; resources: number; trade: number };
   /** What its culture's ways draw it to at a point (a seafaring people to coasts…; culture.ts). */
@@ -73,6 +75,20 @@ export const WATER: Record<string, { walkKm: number; rain: 'very' | 'wet' | 'nev
   Low: { walkKm: 30, rain: 'wet' },
   None: { walkKm: Infinity, rain: 'very', none: true },
 };
+/** The same, for a people that knows water skins (carrying and storing water): further from it, and a wet season will do. */
+export const WATER_SKINS: Record<string, { walkKm: number; rain: 'very' | 'wet' | 'never'; none?: boolean }> = {
+  High: { walkKm: 10, rain: 'never' },
+  Normal: { walkKm: 30, rain: 'wet' },
+  Low: { walkKm: 60, rain: 'wet' },
+  None: WATER.None,
+};
+
+/** Whether a place has the water a need asks (by it, a walk from it, or rain enough). */
+function watered(env: Env, k: number, need: { walkKm: number; rain: 'very' | 'wet' | 'never'; none?: boolean }): boolean {
+  if (need.none || env.fresh[k]) return true;
+  const fk = env.freshKm?.[k] ?? Infinity;
+  return fk <= need.walkKm || rainFed(env, k, need.rain);
+}
 
 
 /** The parts of a place's attraction, each shown in the breakdown. */
@@ -81,6 +97,8 @@ export interface Attraction {
   off: string;
   /** Water: 1 by fresh water, 0.75 a short walk from it, 0.6 living off the rain, 0 none. */
   water: number;
+  /** Off limits for want of water, but a people knowing water skins could live there (dry country pioneers can learn). */
+  dryLearnable?: boolean;
   waterWhy: string;
   /** Climate: 1 within all tolerances, less the harsher it is; and what is too much. */
   climate: number;
@@ -123,7 +141,8 @@ export function attraction(env: Env, w: Wants, k: number): Attraction {
   if (k < 0 || !env.land[k]) return { ...none, off: 'not land' };
   if (!w.passable(k)) return { ...none, off: 'they cannot go there' };
   // ---- Water (by how much it needs) ----
-  const need = WATER[w.water || 'Normal'] ?? WATER.Normal;
+  const table = w.dryWays ? WATER_SKINS : WATER;
+  const need = table[w.water || 'Normal'] ?? table.Normal;
   const fk = env.freshKm?.[k] ?? (env.fresh[k] ? 0 : Infinity);
   let water = 0;
   let waterWhy = '';
@@ -163,7 +182,11 @@ export function attraction(env: Env, w: Wants, k: number): Attraction {
   const mana = w.manaSensitive ? 0.5 * (env.manaBase[k] - 0.2) : 0;
   const pulls = Math.max(0, food * pri.food + prefer + resources * pri.resources + trade * pri.trade) + mana;
   const a: Attraction = { off: '', water, waterWhy, climate, harsh, food: food * pri.food, prefer, resources: resources * pri.resources, trade: trade * pri.trade, mana, score: water * climate * pulls };
-  if (!water) a.off = waterWhy;
+  if (!water) {
+    a.off = waterWhy;
+    // Dry country with a wet season, or water within a longer walk: water skins would do.
+    if (!w.dryWays && watered(env, k, WATER_SKINS[w.water || 'Normal'] ?? WATER_SKINS.Normal)) a.dryLearnable = true;
+  }
   if (a.off) a.score = -1;
   return a;
 }

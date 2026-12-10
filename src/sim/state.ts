@@ -528,6 +528,8 @@ export interface LiveCulture {
    * of their race's; REDESIGN.md, "Where peoples live", step 3).
    */
   adapt?: { heat: number; cold: number; wet: number; dry: number; altitude: number };
+  /** Ways of living in country its race couldn't live in before: dry country (water skins), and the day it learned them. */
+  ways?: { dry?: number };
 }
 
 /** Bad blood: a race against another (for raiding its holy place), until a day. */
@@ -704,6 +706,8 @@ export interface SimState {
   density?: Record<string, Float32Array>;
   /** The wild folk of each province (by its kept id): who the families living in the wild are (pops.ts). */
   country?: Record<string, Pop[]>;
+  /** Pioneers holding dry country they don't know how to live in: years held, by race and province id ("race|id"). */
+  pioneers?: Record<string, number>;
   /** Each farmed province's village sites (by province id; rural.ts). */
   sites?: Record<string, VillageSite[]>;
   /** Every tongue spoken or once spoken (languages.ts). */

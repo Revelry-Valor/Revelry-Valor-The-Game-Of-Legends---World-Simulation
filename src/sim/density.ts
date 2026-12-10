@@ -41,6 +41,12 @@ export interface DensityRace {
   ease?(k: number): number;
   /** How hard the climate is on it at a point (1 within its tolerances; less the further past): fewer births, more deaths. */
   hard?(k: number): number;
+  /**
+   * Dry country at a point: off limits for want of water, but livable with water skins. Families
+   * who know them (knows, by province) live there; others only as pioneers, on hard terms.
+   */
+  pioneer?(k: number): boolean;
+  knows?(p: number): boolean;
 }
 
 export interface DensityContext {
@@ -67,6 +73,26 @@ const PLANT_PART = 0.65;
  */
 const SPREAD = 0.02;
 const MAX_OUT = 0.06;
+/** Pioneers in dry country they don't know yet: how much slower they go in, and how hard life is there (a climate factor). */
+const PIONEER_RATE = 0.25;
+const PIONEER_HARD = 0.35;
+/** How well dry country suits families who know water skins (its pull, as a live score). */
+const DRY_LIVE = 0.05;
+
+/**
+ * Whether a race's families can be at a point, and on what terms: 'yes' (land it lives on, or dry
+ * country its families there know), 'pioneer' (dry country they don't know yet), or 'no'.
+ */
+export function standing(r: DensityRace, k: number, p: number): 'yes' | 'pioneer' | 'no' {
+  if (r.live(k) >= 0) return 'yes';
+  if (!r.pioneer?.(k)) return 'no';
+  return p >= 0 && r.knows?.(p) ? 'yes' : 'pioneer';
+}
+/** A point's live score for families (dry country counts a little for those who know it). */
+const liveFor = (r: DensityRace, k: number, p: number) => {
+  const s = standing(r, k, p);
+  return s === 'no' ? -1 : r.live(k) >= 0 ? r.live(k) : DRY_LIVE;
+};
 
 /** Whether two races can live side by side (each must accept the other). */
 export function canLiveTogether(a: DensityRace, aId: string, b: DensityRace, bId: string): boolean {
@@ -115,7 +141,9 @@ export function densityMonth(c: DensityContext): void {
     for (let k = 0; k < n; k++) {
       const P = D[k];
       if (P <= 0) continue;
-      if (r.live(k) < 0) {
+      const pk = env.prov?.of[k] ?? -1;
+      const stand = standing(r, k, pk);
+      if (stand === 'no') {
         D[k] = 0;
         continue;
       }
@@ -142,7 +170,7 @@ export function densityMonth(c: DensityContext): void {
       const f = need > 0 ? Math.min(1.2, got / need) : 1;
       fed[k] = f;
       ate[k] = got;
-      const hc = r.hard ? r.hard(k) : 1;
+      const hc = (r.hard ? r.hard(k) : 1) * (stand === 'pioneer' ? PIONEER_HARD : 1);
       const births = (r.births / 12) * Math.min(1, f) * (f >= 1 ? 1.2 : 1) * (c.boost?.[k] ? 1.5 : 1) * hardBirths(hc);
       const deaths = r.deaths / 12 + (f < 1 ? ((1 - f) * 0.6) / 12 : 0) + (r.deaths * hardDeaths(hc)) / 12;
       D[k] = P * (1 + births - deaths);
@@ -176,7 +204,7 @@ export function densityMonth(c: DensityContext): void {
       if (movers < 0.05) continue;
       let sum = 0;
       const wt = nb.map((m, q) => {
-        const live = r.live(m);
+        const live = liveFor(r, m, Pv ? Pv.of[m] : -1);
         if (live < 0) return 0;
         // Food per head there (what is left, over the people already there).
         const room = left[m] / Math.max(1, D[m] * r.need);
@@ -232,12 +260,18 @@ export function spreadProvinces(c: DensityContext, r: DensityRace, D: Float32Arr
   const food = new Float64Array(P.count);
   const ease = new Float64Array(P.count);
   const livable = new Int32Array(P.count);
+  // Points only pioneers (or those who know water skins) can live on: dry country.
+  const dryOnly = new Int32Array(P.count);
   for (let p = 0; p < P.count; p++) {
     if (P.kind[p] !== 0) continue;
     for (let q = P.start[p]; q < P.start[p + 1]; q++) {
       const k = P.cells[q];
       people[p] += D[k];
-      if (!env.land[k] || r.live(k) < 0) continue;
+      if (!env.land[k]) continue;
+      if (r.live(k) < 0) {
+        if (!r.pioneer?.(k)) continue;
+        dryOnly[p]++;
+      }
       livable[p]++;
       let game = 0;
       for (const b of env.beastInfo) if (!b.water) game += sim.beasts[b.id][k] * b.meat * env.cellArea * 0.05 * b.catchRate;
@@ -249,6 +283,8 @@ export function spreadProvinces(c: DensityContext, r: DensityRace, D: Float32Arr
   const full = (p: number) => (people[p] * r.need) / Math.max(1e-6, food[p]);
   const out = new Float64Array(P.count);
   const into = new Float64Array(P.count);
+  // Whether those going into a province know dry country (most of those going in do).
+  const intoKnowing = new Float64Array(P.count);
   for (let p = 0; p < P.count; p++) {
     if (people[p] < 1 || P.kind[p] !== 0) continue;
     const fp = full(p);
@@ -256,11 +292,15 @@ export function spreadProvinces(c: DensityContext, r: DensityRace, D: Float32Arr
     for (let i = P.nbStart[p]; i < P.nbStart[p + 1]; i++) nbs.push(P.nb[i]);
     const go: [number, number][] = [];
     let total = 0;
+    // Those who know water skins go into dry country as into any other; others only as pioneers, slowly.
+    const knows = !!r.knows?.(p);
     for (const q of nbs) {
       if (P.kind[q] !== 0 || !livable[q] || food[q] <= 0 || !Number.isFinite(P.rough[q])) continue;
       const gap = fp - full(q);
       if (gap <= 0.05) continue;
-      const n = (SPREAD * people[p] * Math.min(2, gap) * Math.min(1.5, ease[q])) / P.rough[q] / Math.max(1, nbs.length);
+      const dryShare = dryOnly[q] / livable[q];
+      const pace = knows ? 1 : 1 - dryShare * (1 - PIONEER_RATE);
+      const n = (SPREAD * people[p] * Math.min(2, gap) * Math.min(1.5, ease[q]) * pace) / P.rough[q] / Math.max(1, nbs.length);
       go.push([q, n]);
       total += n;
     }
@@ -269,6 +309,7 @@ export function spreadProvinces(c: DensityContext, r: DensityRace, D: Float32Arr
     for (const [q, n] of go) {
       into[q] += n * k;
       out[p] += n * k;
+      if (knows) intoKnowing[q] += n * k;
     }
   }
   for (let p = 0; p < P.count; p++) {
@@ -280,14 +321,18 @@ export function spreadProvinces(c: DensityContext, r: DensityRace, D: Float32Arr
       // Over the province's livable points, more where there is more food.
       let sum = 0;
       const w: [number, number][] = [];
+      const knowing = intoKnowing[p] > into[p] / 2;
       for (let q = P.start[p]; q < P.start[p + 1]; q++) {
         const k = P.cells[q];
-        if (!env.land[k] || r.live(k) < 0) continue;
-        const v = (left[k] + ate[k] + 0.01) * Math.max(0.05, r.live(k));
+        if (!env.land[k]) continue;
+        const dry = r.live(k) < 0;
+        if (dry && !r.pioneer?.(k)) continue;
+        // Pioneers keep mostly to what land they can live on, venturing a little into the dry.
+        const v = (left[k] + ate[k] + 0.01) * (dry ? (knowing ? DRY_LIVE : DRY_LIVE * 0.5) : Math.max(0.05, r.live(k)));
         w.push([k, v]);
         sum += v;
       }
-      for (const [k, v] of w) D[k] += (into[p] * v) / sum;
+      if (sum > 0) for (const [k, v] of w) D[k] += (into[p] * v) / sum;
     }
   }
 }

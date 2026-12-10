@@ -38,7 +38,7 @@ export function defaultLibrary(): Library {
       }),
     };
   });
-  return cultureAdditions(oneHabitatPanel(livingDefaults(cloneLibrary({ format: LIBRARY_FORMAT, traits: START_TRAITS, resources: START_RESOURCES, species, beasts: START_BEASTS, techs: START_TECHS, behaviours: START_BEHAVIOURS, traditions: START_TRADITIONS, cultures: [], governments: START_GOVERNMENTS, tenets: START_TENETS, faiths: [], gods: [] }))));
+  return techAdditions(cultureAdditions(oneHabitatPanel(livingDefaults(cloneLibrary({ format: LIBRARY_FORMAT, traits: START_TRAITS, resources: START_RESOURCES, species, beasts: START_BEASTS, techs: START_TECHS, behaviours: START_BEHAVIOURS, traditions: START_TRADITIONS, cultures: [], governments: START_GOVERNMENTS, tenets: START_TENETS, faiths: [], gods: [] })))));
 }
 
 /**
@@ -120,6 +120,16 @@ function livingDefaults(lib: Library): Library {
   return lib;
 }
 
+/** Water skins (learned by pioneers in dry country), added once to a library without it. */
+function techAdditions(lib: Library): Library {
+  const done = new Set(lib.applied ?? []);
+  if (done.has('techs-water-1')) return lib;
+  const t = START_TECHS.find((q) => q.id === 'water-skins');
+  if (t && !lib.techs.some((q) => q.id === t.id)) lib.techs.push(JSON.parse(JSON.stringify(t)));
+  lib.applied = [...(lib.applied ?? []), 'techs-water-1'];
+  return lib;
+}
+
 /** New traditions for regional versions of cultures (the Miners), added once to a library without them. */
 function cultureAdditions(lib: Library): Library {
   const done = new Set(lib.applied ?? []);
@@ -147,6 +157,7 @@ export function upgradeLibrary(raw: unknown): Library {
   livingDefaults(lib);
   oneHabitatPanel(lib);
   cultureAdditions(lib);
+  techAdditions(lib);
   // Cultures named their preferred government before there was a creator: link the name to the government.
   for (const c of lib.cultures) {
     if (c.government && !lib.governments.some((gv) => gv.id === c.government)) {

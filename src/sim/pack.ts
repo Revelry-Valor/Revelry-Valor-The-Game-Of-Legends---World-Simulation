@@ -69,6 +69,7 @@ export interface PackedSim {
   density?: Record<string, number[]>;
   /** The wild folk of each province (pops). */
   country?: SimState['country'];
+  pioneers?: SimState['pioneers'];
 }
 
 function runs(values: ArrayLike<number>): number[] {
@@ -114,6 +115,7 @@ export function packSim(sim: SimState, env: Env | null): PackedSim {
   return {
     v: 1,
     density,
+    ...(sim.pioneers && Object.keys(sim.pioneers).length ? { pioneers: sim.pioneers } : {}),
     ...(sim.country ? { country: Object.fromEntries(Object.entries(sim.country).map(([k, ps]) => [k, ps.map((q) => ({ ...q, n: Math.round(q.n * 10) / 10 }))])) } : {}),
     day: sim.day,
     seed: sim.seed,
@@ -267,6 +269,7 @@ export function unpackSim(p: PackedSim, env: Env): SimState | null {
     beasts,
     density,
     ...(p.country ? { country: p.country } : {}),
+    ...(p.pioneers && typeof p.pioneers === 'object' ? { pioneers: p.pioneers } : {}),
     events: Array.isArray(p.events) ? p.events : [],
     setup: Array.isArray(p.setup) ? p.setup : [],
     ...prov,

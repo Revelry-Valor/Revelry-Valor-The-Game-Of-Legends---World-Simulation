@@ -105,6 +105,8 @@ export function offshoot(c: ChangeContext, from: LiveCulture[], idHint: string):
     parent: from.length === 1 ? big.id : '',
     ...(from.length > 1 ? { blend: from.map((f) => f.id) } : {}),
     stats: { fights: 0, raids: 0, foreignTrade: 0, famines: 0, lastFight: -1e9 },
+    // Ways of living in hard country its parents knew (dry country: water skins).
+    ...(from.some((f) => f.ways?.dry !== undefined) ? { ways: { dry: sim.day } } : {}),
   };
   (sim.cultures ??= []).push(cu);
   // Kin cultures start close.

@@ -1475,6 +1475,18 @@ Steps:
 
 **Built: step 1, even spread between provinces** (`sim/density.ts`). Within a province, families still drift toward the points with food left. Between provinces they now spread evenly (`spreadProvinces`): each month a share of a province's families sets out for each land neighbour that is less full. "Full" means people over the food the race can find there: wild food, what they ate, and a little of the game. The share is 2% per unit of the gap at even going, shared among its neighbours, and divided by the neighbour's roughness (hills, forest, mountains). It is up to 1.5 times faster into country the race takes to easily (coasts, rivers, its preferred ground), and at most 6% of a province goes in a month. A province fills from all its peopled neighbours at once. Land the race can't live on at all isn't entered. Without a province map every point is its own province, and families drift point to point as before. On the stand-in world over 40 years the countryside reached 39 provinces with 10 or more people (31 before), and there were 57 villages and towns (35 before).
 
+**Built: step 2, pioneers and water skins** (`sim/attraction.ts`, `sim/density.ts`, `sim/sim.ts`, `data/techs.ts`). Water skins is a technology (Food and land, after Hunting). It isn't found the usual way: pioneers learn it by holding on in dry country, and others learn it from those who know it.
+
+- **With water skins** a people lives further from fresh water (`WATER_SKINS`): Normal needs up to 30 km (about 19 mi, from 10 km), or where a wet season's rain will do. High needs go to 10 km (from 3), and Low needs to 60 km (from 30).
+- **Dry country** is country off limits only for want of water that water skins would open: steppe and dry grassland. Deep desert, with no wet season and far from any water, isn't dry country in this sense; it stays closed (step 4).
+- **Pioneers.** Families who don't know water skins go into a dry province at a quarter of the usual pace, keeping mostly to whatever wetter ground it has. They live there on hard terms (a climate factor of 0.35: fewer births, more deaths) and are no longer wiped out.
+- **Learning.** If a dry province (dry country most of it) holds 25 or more of a race's pioneers for 5 years running, the main culture of its people there learns to live in dry country. All its clans and towns get water skins, and the event is logged.
+- **After that**, its families go into dry country like any other land, its tribes can camp there, and its towns can be founded there.
+- **Passing it on.** Cultures splitting from it keep the knowledge. A culture whose clans learn water skins from others (by contact or knowledge exchange) knows dry country too.
+- **Saving.** Pioneers' years are saved with the world.
+
+On the stand-in world, one culture (the Torka) learned it within the first ten years. Its people in the steppe grew from 20 to about 300 over 40 years.
+
 **Designer's notes: towns on the coast**
 - A dawn city (or any town) stands exactly where it is dropped, right up to the painted coast; it no longer snaps to the nearest of the climate's points (10–20 km apart), which could pull it inland or refuse a drop by the sea. The page gives the simulation the painted land itself for this.
 - For its food, trade, roads and province, a town on the coast whose own climate point is sea uses the nearest land point by it.

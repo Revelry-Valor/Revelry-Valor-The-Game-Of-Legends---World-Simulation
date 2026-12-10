@@ -7,7 +7,8 @@ import { defaultSettings } from '../src/core/settings';
 import { densityMonth, densityOf, type DensityRace } from '../src/sim/density';
 import { buildEnv, type Env } from '../src/sim/env';
 import { attachProvinces } from '../src/sim/land';
-import { newSim } from '../src/sim/sim';
+import { addDawnCity, newSim, pioneersYear, raceInfo, wantsOf } from '../src/sim/sim';
+import { attraction } from '../src/sim/attraction';
 
 const settings = defaultSettings({ widthKm: 3000, heightKm: 2000, northLatitude: 45, seed: 12 });
 const surface: Surface = { strokes: [], nextId: 1 };
@@ -71,5 +72,99 @@ describe('families spreading between provinces (evenly, from fuller into emptier
       fill(D, b, 5000);
     }, 6);
     expect(inP(two, q)).toBeGreaterThan(inP(one, q) * 1.3);
+  }, 120000);
+});
+
+describe('pioneers in dry country, and learning water skins (step 2)', () => {
+  /** Two neighbouring provinces: one the race lives in, one of dry country it could learn. */
+  const pair = () => {
+    const P = env.prov;
+    for (let p = 0; p < P.count; p++) {
+      if (P.kind[p] !== 0 || Math.abs(P.x[p] - 1500) > 500) continue;
+      for (const q of nbsOf(p)) if (q !== p) return { home: p, dry: q };
+    }
+    throw new Error('no pair');
+  };
+  const cellsOf = (p: number) => [...env.prov.cells.subarray(env.prov.start[p], env.prov.start[p + 1])].filter((k) => env.land[k]);
+  const dryRace = (dryP: number, knows: boolean): DensityRace => ({
+    ...race(),
+    births: 0.05,
+    deaths: 0.02,
+    live: (k) => (!env.land[k] ? -1 : env.prov.of[k] === dryP ? -1 : 1),
+    pioneer: (k) => !!env.land[k] && env.prov.of[k] === dryP,
+    knows: () => knows,
+  });
+  const runR = (r: DensityRace, seed: (D: Float32Array) => void, months: number, food: number) => {
+    const sim = newSim(env, 5);
+    const D = densityOf(sim, env, 'r');
+    seed(D);
+    for (let m = 0; m < months; m++) densityMonth({ sim, env, left: new Float32Array(env.n).fill(food), race: () => r });
+    return D;
+  };
+
+  it('lets pioneers live in dry country on hard terms (they are not wiped out), and those who know water skins live there as anywhere', () => {
+    const { home, dry } = pair();
+    const seed = (D: Float32Array) => fill(D, dry, 500);
+    const pioneers = runR(dryRace(dry, false), seed, 24, 50);
+    const knowing = runR(dryRace(dry, true), seed, 24, 50);
+    const total = (D: Float32Array) => D.reduce((a, b) => a + b, 0);
+    expect(total(pioneers)).toBeGreaterThan(300);
+    expect(total(knowing)).toBeGreaterThan(total(pioneers));
+    void home;
+  }, 120000);
+
+  it('sends pioneers into dry country far slower than those who know it', () => {
+    const { home, dry } = pair();
+    const seed = (D: Float32Array) => fill(D, home, 5000);
+    const food = 5000 / cellsOf(home).length * 1.15;
+    const slow = runR({ ...dryRace(dry, false), births: 0, deaths: 0 }, seed, 6, food);
+    const fast = runR({ ...dryRace(dry, true), births: 0, deaths: 0 }, seed, 6, food);
+    expect(inP(slow, dry)).toBeGreaterThan(0);
+    expect(inP(fast, dry)).toBeGreaterThan(inP(slow, dry) * 2.5);
+  }, 120000);
+
+  it('teaches a culture water skins when its pioneers hold a dry province for years; then the dry country is livable to it', () => {
+    const lib = defaultLibrary();
+    const human = lib.species.find((s) => s.name === 'Human')!.races[0].id;
+    const sim = newSim(env, 9);
+    const P = env.prov;
+    const w0 = wantsOf(env, raceInfo(lib, human)!);
+    const kind = (p: number) => {
+      let ok = 0;
+      let dry = 0;
+      for (const k of cellsOf(p)) {
+        const a = attraction(env, w0, k);
+        if (!a.off) ok++;
+        else if (a.dryLearnable) dry++;
+      }
+      return { ok, dry };
+    };
+    const dryP = [...Array(P.count).keys()].find((p) => P.kind[p] === 0 && kind(p).dry > kind(p).ok && nbsOf(p).some((q) => kind(q).ok > 0))!;
+    const homeP = nbsOf(dryP).find((q) => kind(q).ok > 0)!;
+    const okCell = cellsOf(homeP).find((k) => !attraction(env, w0, k).off)!;
+    const at = (k: number) => ({ x: env.x0 + (k % env.w) * env.step, y: env.y0 + Math.floor(k / env.w) * env.step });
+    const city = addDawnCity(sim, env, lib, human, at(okCell).x, at(okCell).y, 800)!;
+    const cu = sim.cultures!.find((c) => c.id === city.culture)!;
+    expect(cu.ways?.dry).toBeUndefined();
+    fill(densityOf(sim, env, human), dryP, 200);
+    sim.country = { [String(P.ids[dryP])]: [{ race: human, culture: cu.id, language: '', faith: '', cls: 'commoner', n: 200 }] };
+    const info = (t: { race: string; culture: string }) => raceInfo(lib, t.race, t.culture, sim.cultures);
+    for (let y = 0; y < 4; y++) pioneersYear(sim, env, lib, info);
+    expect(cu.ways?.dry).toBeUndefined();
+    pioneersYear(sim, env, lib, info);
+    expect(cu.ways?.dry).toBeDefined();
+    expect(sim.clans.find((c) => c.id === city.clan)!.techs).toContain('water-skins');
+    expect(sim.events.some((e) => /learned to live in dry country/.test(e.text))).toBe(true);
+    // Its people now ask only what water skins give: the dry country is open to them.
+    const w1 = wantsOf(env, raceInfo(lib, human, cu.id, sim.cultures)!);
+    const dk = cellsOf(dryP).find((k) => attraction(env, w0, k).dryLearnable)!;
+    expect(attraction(env, w1, dk).off).toBe('');
+    // A culture whose clans learn water skins from others knows dry country too.
+    const other: typeof cu = { ...cu, id: 'other' };
+    delete other.ways;
+    sim.cultures!.push(other);
+    sim.clans.push({ ...sim.clans[0], id: 9999, culture: 'other', techs: ['water-skins'] });
+    pioneersYear(sim, env, lib, info);
+    expect(sim.cultures!.find((c) => c.id === 'other')!.ways?.dry).toBeDefined();
   }, 120000);
 });

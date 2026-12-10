@@ -87,6 +87,8 @@ export interface RaceInfo {
   leans: Leans;
   /** Tolerance its culture's people have gained in hard country (levels, to the nearest quarter). */
   adapt: { heat: number; cold: number; wet: number; dry: number; altitude: number };
+  /** Its culture knows water skins: it can live in dry country (attraction.ts WATER_SKINS). */
+  dryWays?: boolean;
   /** The summed effect of its traits on a target (e.g. 'Cold tolerance'). */
   traitEffect(target: string): number;
 }
@@ -160,6 +162,7 @@ export function raceInfo(lib: Library, raceId: string, cultureId = '', cultures:
         return { heat: q(a?.heat), cold: q(a?.cold), wet: q(a?.wet), dry: q(a?.dry), altitude: q(a?.altitude) };
       })(),
       traitEffect: fx,
+      ...((cultures.find((c) => c.id === cultureId) as LiveCulture | undefined)?.ways?.dry !== undefined ? { dryWays: true } : {}),
     };
   }
   return null;
@@ -264,7 +267,38 @@ function densityRace(sim: SimState, env: Env, lib: Library, info: Info, race: st
     easeCache.get(env)!.set(wk, E);
   }
   const ease = E;
-  return { need: ri.need, births: ri.births, deaths: ri.deaths, attitude: ri.attitude, species: ri.species.id, live: (k) => live[k], ease: (k) => ease[k], hard: (k) => climateAt(env, ri, k) };
+  // Dry country it could learn to live in (off limits only for want of water; water skins would do).
+  let Dry = m.get(`${wk}|dry`);
+  if (!Dry) {
+    Dry = new Float32Array(env.n);
+    const w = wantsOf(env, ri);
+    for (let k = 0; k < env.n; k++) if (live[k] < 0 && env.land[k] && attraction(env, w, k).dryLearnable) Dry[k] = 1;
+    m.set(`${wk}|dry`, Dry);
+  }
+  const dry = Dry;
+  const knowsP = dryKnowers(sim, env, race);
+  return { need: ri.need, births: ri.births, deaths: ri.deaths, attitude: ri.attitude, species: ri.species.id, live: (k) => live[k], ease: (k) => ease[k], hard: (k) => climateAt(env, ri, k), pioneer: (k) => dry[k] === 1, knows: (p) => knowsP[p] === 1 };
+}
+/** Which provinces' families of a race know water skins (their main culture there has learned dry country); kept until the people or what they know change. */
+const knowerCache = new WeakMap<object, Map<string, Uint8Array>>();
+function dryKnowers(sim: SimState, env: Env, race: string): Uint8Array {
+  const P = env.prov;
+  const knowing = new Set((sim.cultures ?? []).filter((c) => c.ways?.dry !== undefined).map((c) => c.id));
+  const out = new Uint8Array(P?.count ?? 0);
+  if (!knowing.size || !P?.real) return out;
+  if (!sim.country) return out;
+  const country = sim.country;
+  let m = knowerCache.get(country);
+  if (!m) knowerCache.set(country, (m = new Map()));
+  const key = `${race}|${[...knowing].sort().join(',')}`;
+  const hit = m.get(key);
+  if (hit && hit.length === P.count) return hit;
+  for (let p = 0; p < P.count; p++) {
+    const mine = (country[String(P.ids[p])] ?? []).filter((q) => q.race === race);
+    if (mine.length && knowing.has(mainOf(mine, 'culture'))) out[p] = 1;
+  }
+  m.set(key, out);
+  return out;
 }
 const NO_LAYERS: LayerLand = { under: [], underStep: 20, ways: [], islands: [], trees: [], cities: [], vines: [] };
 /** What the layer rules (layers.ts) need. */
@@ -425,6 +459,7 @@ export function wantsOf(env: Env, ri: RaceInfo): Wants & { tolerances: Tolerance
     manaSensitive: ri.manaSensitive,
     passable: (k) => passable(env, ri, k),
     water: own?.water || 'Normal',
+    ...(ri.dryWays ? { dryWays: true } : {}),
     priorities: own?.priorities ?? { food: 1, water: 1, resources: 1, trade: 1 },
     lean: Object.keys(ri.leans ?? {}).length ? (k) => leanAt(env, ri.leans, k) : undefined,
   };
@@ -799,7 +834,7 @@ export function stepDays(sim: SimState, env: Env, lib: Library, days: number): v
   }
 }
 
-type Info = (t: { race: string; culture: string }) => RaceInfo | null;
+export type Info = (t: { race: string; culture: string }) => RaceInfo | null;
 
 function techContext(sim: SimState, env: Env, lib: Library): TechContext {
   return {
@@ -1736,6 +1771,66 @@ function popsYear(sim: SimState, env: Env, lib: Library, info: Info): void {
     for (const s of sim.settlements) if (!s.ruined && s.race === race && !s.layer && (!kin || dist(env, s.x, s.y, x, y) < dist(env, kin.x, kin.y, x, y))) kin = s;
     return kin;
   });
+  pioneersYear(sim, env, lib, info);
+}
+
+/** Pioneers must hold a dry province with at least this many people for this many years running for their culture to learn water skins. */
+const PIONEER_HOLD = 25;
+const PIONEER_YEARS = 5;
+/**
+ * Pioneers in dry country (density.ts): where a race's families hold out in a province of dry
+ * country they don't know how to live in, year after year, their culture learns to (water skins),
+ * and that country is theirs to live in from then on. A culture whose clans have learned water
+ * skins from others knows dry country too.
+ */
+export function pioneersYear(sim: SimState, env: Env, lib: Library, info: Info): void {
+  const P = env.prov;
+  for (const cu of sim.cultures ?? []) {
+    if (cu.ways?.dry !== undefined) continue;
+    if (sim.clans.some((c) => c.culture === cu.id && c.techs?.includes('water-skins'))) cu.ways = { ...cu.ways, dry: sim.day };
+  }
+  if (!P?.real || !sim.density) return;
+  const held = (sim.pioneers ??= {});
+  const seen = new Set<string>();
+  for (const race of Object.keys(sim.density)) {
+    const r = densityRace(sim, env, lib, info, race);
+    if (!r) continue;
+    const D = sim.density[race];
+    for (let p = 0; p < P.count; p++) {
+      if (P.kind[p] !== 0 || r.knows?.(p)) continue;
+      let dry = 0;
+      let ok = 0;
+      let people = 0;
+      for (let q = P.start[p]; q < P.start[p + 1]; q++) {
+        const k = P.cells[q];
+        people += D[k];
+        if (!env.land[k]) continue;
+        if (r.live(k) >= 0) ok++;
+        else if (r.pioneer?.(k)) dry++;
+      }
+      // Dry country most of it, and pioneers holding on there.
+      if (!dry || dry < ok || people < PIONEER_HOLD) continue;
+      const key = `${race}|${P.ids[p]}`;
+      seen.add(key);
+      held[key] = (held[key] ?? 0) + 1;
+      if (held[key] < PIONEER_YEARS) continue;
+      const mine = (sim.country?.[String(P.ids[p])] ?? []).filter((q) => q.race === race);
+      const cu = mine.length ? sim.cultures?.find((c) => c.id === mainOf(mine, 'culture')) : undefined;
+      if (!cu || cu.ways?.dry !== undefined) continue;
+      learnDryCountry(sim, cu.id);
+      log(sim, `The ${cu.name} have learned to live in dry country: pioneers held on there for ${held[key]} years, carrying water in skins and finding the seasonal water holes.`, P.x[p], P.y[p]);
+    }
+  }
+  for (const key of Object.keys(held)) if (!seen.has(key)) delete held[key];
+}
+
+/** A culture learns dry country: water skins for all its clans and towns. */
+export function learnDryCountry(sim: SimState, cultureId: string): void {
+  const cu = sim.cultures?.find((c) => c.id === cultureId);
+  if (!cu) return;
+  cu.ways = { ...cu.ways, dry: sim.day };
+  for (const c of sim.clans) if (c.culture === cultureId && !(c.techs ??= []).includes('water-skins')) c.techs.push('water-skins');
+  for (const st of sim.settlements) if (st.culture === cultureId && st.techs && !st.techs.includes('water-skins')) st.techs.push('water-skins');
 }
 
 /**
