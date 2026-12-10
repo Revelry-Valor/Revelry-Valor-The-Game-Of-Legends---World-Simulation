@@ -1456,6 +1456,25 @@ Food sets how many people the land can hold, and transport how far food can trav
 
 **Built (the designer's asks): the map tools in a running world** (`ui/peoples.ts`, `sim/sim.ts`, `sim/economy.ts`). The Peoples tab's map tools now work once the world is running too: Select & move, and Add people (the province population brush, by density or by count). Tribes and settlements can be dragged by hand in a running world. A moved town keeps its realm's land and takes any unheld land round its new place. Its trade routes and caravans find their way to it afresh, its tunnels are let go, and villages joined to it (or the town it was joined to) stand apart if it went far. Settlements on the other layers stay put. Grabbing favours a dawn city over the villages and tribes crowding round it, and a click with a shaky hand selects without moving.
 
+### Peoples spreading into new country (agreed with the designer)
+
+Families in the countryside spread out from the provinces they live in, evenly, into provinces with fewer people. Where they reach country they couldn't live in before, those who survive there learn how, and spread on; where the land can't feed their growth, tribes break off, or they keep spreading until they meet something harder.
+
+- **Even spread.** People spread from fuller provinces into emptier neighbours. How fast depends on how many people the growing province has, how many peopled provinces touch the empty one (it fills from them all), how many the empty one can feed, and how hard it is to get there (its ground, and how well the race takes to it).
+- **Learning new country (the designer: "if they survive there, they get the tech").** When families reach country off limits to them only for want of water (dry country with a wet season, like steppe), a few go in as pioneers on hard terms. If they hold on there, their culture learns to live there (water skins: carrying and storing water). From then on that country is livable for that culture, and for cultures that split from it.
+- **The most severe country (deep desert).** Only for a race that can live there by its own nature, or for tribes: a tribe can live there if water is within its travel, or it is rained on now and then.
+- **Too many for the land.** A province with more people than it can feed, and no emptier neighbour to spread into, sends its extra people off as a tribe of its clan and culture, looking for land. Only when that fails do they go hungry and die back.
+- **Others' land.** Peoples spread wherever they are able, into land other realms hold too, unless that realm has a law keeping other races out. People spreading into another lord's province within the same realm belong to that lord from then on (the people of a province are its holder's).
+
+Steps:
+1. Even spread between provinces.
+2. Pioneers and learning dry country (water skins).
+3. The surplus breaking off as tribes.
+4. Tribes in the most severe country (water within travel, or rain now and then).
+5. A realm's law keeping other races out of its land.
+
+**Built: step 1, even spread between provinces** (`sim/density.ts`). Within a province, families still drift toward the points with food left. Between provinces they now spread evenly (`spreadProvinces`): each month a share of a province's families sets out for each land neighbour that is less full. "Full" means people over the food the race can find there: wild food, what they ate, and a little of the game. The share is 2% per unit of the gap at even going, shared among its neighbours, and divided by the neighbour's roughness (hills, forest, mountains). It is up to 1.5 times faster into country the race takes to easily (coasts, rivers, its preferred ground), and at most 6% of a province goes in a month. A province fills from all its peopled neighbours at once. Land the race can't live on at all isn't entered. Without a province map every point is its own province, and families drift point to point as before. On the stand-in world over 40 years the countryside reached 39 provinces with 10 or more people (31 before), and there were 57 villages and towns (35 before).
+
 **Designer's notes: towns on the coast**
 - A dawn city (or any town) stands exactly where it is dropped, right up to the painted coast; it no longer snaps to the nearest of the climate's points (10–20 km apart), which could pull it inland or refuse a drop by the sea. The page gives the simulation the painted land itself for this.
 - For its food, trade, roads and province, a town on the coast whose own climate point is sea uses the nearest land point by it.

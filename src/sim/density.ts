@@ -13,8 +13,11 @@ import type { SimState } from './state';
  * - Each month the families eat what the land still has after the tribes and towns have foraged:
  *   wild plants (which grow back each season) and game (thinned by their hunting, breeding back
  *   slowly). Fed, they grow; hungry, they die back and more of them move on.
- * - They spread slowly into the land round them, toward land the race can live on and where food
- *   is left, and die out where it can't keep them. They never turn back into tribes.
+ * - Within a province they drift toward the points with food left. Between provinces they spread
+ *   evenly, from fuller provinces into emptier neighbours (spreadProvinces): the fuller a province
+ *   is for the food it has, and the emptier and easier its neighbour, the faster they go, and a
+ *   province with several peopled neighbours fills from them all. They die out where the land can't
+ *   keep them. (Without a province map every point is its own province and they drift point to point.)
  * - Races that can live together share the land; where they can't, the stronger presence pushes
  *   the weaker out.
  */
@@ -57,6 +60,13 @@ const DRIFT = 0.02;
 const HUNGRY_DRIFT = 0.1;
 /** Of what they eat, the share from wild plants first (then game, then more plants if game is short). */
 const PLANT_PART = 0.65;
+/**
+ * Spreading between provinces (each month): the share of a province's families that set out for
+ * one neighbour, per unit of the gap in fullness between them (people over the food they have),
+ * at even going (ease 1, open lowland), shared among its neighbours. At most MAX_OUT go in a month.
+ */
+const SPREAD = 0.02;
+const MAX_OUT = 0.06;
 
 /** Whether two races can live side by side (each must accept the other). */
 export function canLiveTogether(a: DensityRace, aId: string, b: DensityRace, bId: string): boolean {
@@ -99,6 +109,7 @@ export function densityMonth(c: DensityContext): void {
     const r = c.race(id)!;
     const D = all[id];
     const fed = new Float32Array(n);
+    const ate = new Float32Array(n);
     const move = new Float32Array(n);
     // ---- Eating, growing and dying ----
     for (let k = 0; k < n; k++) {
@@ -130,6 +141,7 @@ export function densityMonth(c: DensityContext): void {
       }
       const f = need > 0 ? Math.min(1.2, got / need) : 1;
       fed[k] = f;
+      ate[k] = got;
       const hc = r.hard ? r.hard(k) : 1;
       const births = (r.births / 12) * Math.min(1, f) * (f >= 1 ? 1.2 : 1) * (c.boost?.[k] ? 1.5 : 1) * hardBirths(hc);
       const deaths = r.deaths / 12 + (f < 1 ? ((1 - f) * 0.6) / 12 : 0) + (r.deaths * hardDeaths(hc)) / 12;
@@ -150,10 +162,13 @@ export function densityMonth(c: DensityContext): void {
       if (j < h - 1) out.push(k + w);
       return out;
     };
+    // With provinces, families drift only within their own; between provinces they spread evenly (below).
+    const Pv = env.prov?.real ? env.prov : null;
     for (let k = 0; k < n; k++) {
       const P = D[k];
       if (P <= 0) continue;
-      const nb = nbrs(k);
+      const nb = Pv ? nbrs(k).filter((m) => Pv.of[m] === Pv.of[k]) : nbrs(k);
+      if (!nb.length) continue;
       // Easy country round it (a coast, a river) speeds them on; country that doesn't suit
       // the race slows them: of those setting out for it, most turn back.
       const ease = nb.map((m) => (r.ease ? r.ease(m) : 1));
@@ -179,6 +194,7 @@ export function densityMonth(c: DensityContext): void {
       D[k] -= gone;
     }
     for (let k = 0; k < n; k++) if (move[k]) D[k] += move[k];
+    if (Pv) spreadProvinces(c, r, D, ate);
   }
   // ---- Races that can't live together: the stronger presence pushes the weaker out ----
   for (let a = 0; a < races.length; a++) {
@@ -197,6 +213,81 @@ export function densityMonth(c: DensityContext): void {
         if (A[k] < GONE) A[k] = 0;
         if (B[k] < GONE) B[k] = 0;
       }
+    }
+  }
+}
+
+/**
+ * Families spreading between provinces, evenly: from each province into its land neighbours that
+ * are less full (people over the food the race can find there: wild food left, what they ate, and
+ * a little of the game). How many go depends on how full the province is, how empty and how able
+ * to feed them the neighbour is, and how hard it is to get there (its ground, and how well the
+ * race takes to it). A province with several peopled neighbours fills from all of them. Land the
+ * race can't live on at all is not entered.
+ */
+export function spreadProvinces(c: DensityContext, r: DensityRace, D: Float32Array, ate: Float32Array): void {
+  const { sim, env, left } = c;
+  const P = env.prov;
+  const people = new Float64Array(P.count);
+  const food = new Float64Array(P.count);
+  const ease = new Float64Array(P.count);
+  const livable = new Int32Array(P.count);
+  for (let p = 0; p < P.count; p++) {
+    if (P.kind[p] !== 0) continue;
+    for (let q = P.start[p]; q < P.start[p + 1]; q++) {
+      const k = P.cells[q];
+      people[p] += D[k];
+      if (!env.land[k] || r.live(k) < 0) continue;
+      livable[p]++;
+      let game = 0;
+      for (const b of env.beastInfo) if (!b.water) game += sim.beasts[b.id][k] * b.meat * env.cellArea * 0.05 * b.catchRate;
+      food[p] += left[k] + ate[k] + game;
+      ease[p] += r.ease ? r.ease(k) : 1;
+    }
+    if (livable[p]) ease[p] /= livable[p];
+  }
+  const full = (p: number) => (people[p] * r.need) / Math.max(1e-6, food[p]);
+  const out = new Float64Array(P.count);
+  const into = new Float64Array(P.count);
+  for (let p = 0; p < P.count; p++) {
+    if (people[p] < 1 || P.kind[p] !== 0) continue;
+    const fp = full(p);
+    const nbs: number[] = [];
+    for (let i = P.nbStart[p]; i < P.nbStart[p + 1]; i++) nbs.push(P.nb[i]);
+    const go: [number, number][] = [];
+    let total = 0;
+    for (const q of nbs) {
+      if (P.kind[q] !== 0 || !livable[q] || food[q] <= 0 || !Number.isFinite(P.rough[q])) continue;
+      const gap = fp - full(q);
+      if (gap <= 0.05) continue;
+      const n = (SPREAD * people[p] * Math.min(2, gap) * Math.min(1.5, ease[q])) / P.rough[q] / Math.max(1, nbs.length);
+      go.push([q, n]);
+      total += n;
+    }
+    if (!total) continue;
+    const k = Math.min(1, (MAX_OUT * people[p]) / total);
+    for (const [q, n] of go) {
+      into[q] += n * k;
+      out[p] += n * k;
+    }
+  }
+  for (let p = 0; p < P.count; p++) {
+    if (out[p] > 0 && people[p] > 0) {
+      const keep = 1 - out[p] / people[p];
+      for (let q = P.start[p]; q < P.start[p + 1]; q++) D[P.cells[q]] *= keep;
+    }
+    if (into[p] > 0) {
+      // Over the province's livable points, more where there is more food.
+      let sum = 0;
+      const w: [number, number][] = [];
+      for (let q = P.start[p]; q < P.start[p + 1]; q++) {
+        const k = P.cells[q];
+        if (!env.land[k] || r.live(k) < 0) continue;
+        const v = (left[k] + ate[k] + 0.01) * Math.max(0.05, r.live(k));
+        w.push([k, v]);
+        sum += v;
+      }
+      for (const [k, v] of w) D[k] += (into[p] * v) / sum;
     }
   }
 }
