@@ -1421,10 +1421,15 @@ export function createPeoples(d: PeoplesDeps): Peoples {
     down(x, y, pk) {
       if (!active || !ready()) return false;
       const s = sim!;
-      const hit = tribeAt(x, y, pk);
-      const hitCity = hit ? null : settlementAt(x, y, pk);
+      let hit = tribeAt(x, y, pk);
+      let hitCity = hit ? null : settlementAt(x, y, pk);
+      // A dawn city right under the pointer is grabbed before a tribe camped by it.
+      if (hit) {
+        const city = settlementAt(x, y, pk);
+        if (city?.kind === 'dawn' && !city.ruined && Math.hypot(city.x - x, city.y - y) < 7 * pk) [hit, hitCity] = [null, city];
+      }
       // A battle on the map: open its report.
-      if (!hit && !hitCity && s.started) {
+      if (!hit && !hitCity && s.started && mode === 'select') {
         const b = [...(s.battles ?? [])].reverse().find((q) => s.day - q.day <= 720 && Math.hypot(q.x - x, q.y - y) < pk * 9);
         if (b) {
           selectedBattle = b.id;
@@ -1485,11 +1490,13 @@ export function createPeoples(d: PeoplesDeps): Peoples {
       selected = hit?.id ?? hitCity?.id ?? null;
       render();
       d.redraw();
-      if (hit && !s.started) {
+      // Grab it to move it (while setting up, or by hand in a running world; not one on another layer).
+      dragFrom = { x, y, pk, moved: false };
+      if (hit && mode === 'select') {
         dragging = hit;
         return true;
       }
-      if (hitCity && !s.started) {
+      if (hitCity && mode === 'select' && !hitCity.layer && !hitCity.ruined) {
         draggingCity = hitCity;
         return true;
       }
@@ -1502,8 +1509,12 @@ export function createPeoples(d: PeoplesDeps): Peoples {
       }
       const m = dragging ?? draggingCity;
       if (!m) return;
+      // A click with a shaky hand is not a move.
+      if (!dragFrom.moved && Math.hypot(x - dragFrom.x, y - dragFrom.y) < dragFrom.pk * 6) return;
+      dragFrom.moved = true;
       m.x = x;
       m.y = y;
+      d.redraw();
     },
     up(x, y) {
       if (painting) {
@@ -1515,6 +1526,10 @@ export function createPeoples(d: PeoplesDeps): Peoples {
         }
         return;
       }
+      if ((dragging || draggingCity) && !dragFrom.moved) {
+        dragging = draggingCity = null;
+        return;
+      }
       if (draggingCity && ready()) {
         const st = draggingCity;
         draggingCity = null;
@@ -1522,7 +1537,7 @@ export function createPeoples(d: PeoplesDeps): Peoples {
         // On the painted land, right up to the coast (the climate's points are too coarse for that).
         if (env!.landAt ? env!.landAt(x, y) : k >= 0 && env!.land[k]) moveSettlement(sim!, env!, lib(), st.id, x, y);
         else {
-          toast('A dawn city stands on land.');
+          toast(st.kind === 'dawn' ? 'A dawn city stands on land.' : 'Settlements stand on land.');
           moveSettlement(sim!, env!, lib(), st.id, cityFrom.x, cityFrom.y);
         }
         landDirty = true;
@@ -1535,7 +1550,7 @@ export function createPeoples(d: PeoplesDeps): Peoples {
       if (k >= 0 && env!.land[k]) moveTribe(sim!, env!, lib(), dragging.id, x, y);
       else {
         toast('Tribes stay on land.');
-        moveTribe(sim!, env!, lib(), dragging.id, dragging.summer.x, dragging.summer.y);
+        moveTribe(sim!, env!, lib(), dragging.id, tribeFrom.x, tribeFrom.y);
       }
       dragging = null;
       d.changed();
@@ -1689,6 +1704,8 @@ export function createPeoples(d: PeoplesDeps): Peoples {
   let dragging: Tribe | null = null;
   let draggingCity: Settlement | null = null;
   let cityFrom = { x: 0, y: 0 };
+  let tribeFrom = { x: 0, y: 0 };
+  let dragFrom = { x: 0, y: 0, pk: 1, moved: false };
   const settlementAt = (x: number, y: number, pk: number): Settlement | null => {
     if (!sim || !env) return null;
     let best: Settlement | null = null;
@@ -1696,7 +1713,8 @@ export function createPeoples(d: PeoplesDeps): Peoples {
     for (const st of sim.settlements) {
       let dx = Math.abs(st.x - x);
       if (env.wrapKm) dx = Math.min(dx, env.wrapKm - dx);
-      const dd = Math.hypot(dx, st.y - y);
+      // A dawn city is grabbed before the villages crowding round it.
+      const dd = Math.hypot(dx, st.y - y) * (st.kind === 'dawn' && !st.ruined ? 0.5 : 1);
       if (dd < bd) {
         bd = dd;
         best = st;
@@ -2295,6 +2313,7 @@ export function createPeoples(d: PeoplesDeps): Peoples {
         best = t;
       }
     }
+    if (best) tribeFrom = { x: best.x, y: best.y };
     return best;
   };
 
@@ -2356,6 +2375,43 @@ export function createPeoples(d: PeoplesDeps): Peoples {
       h('label', { class: 'field-row small' }, h('input', { type: 'checkbox', checked: follow, onchange: (e: Event) => { follow = (e.target as HTMLInputElement).checked; } }), 'Map follows the season'),
     );
 
+    /** The map tools: select and move, or add (while running, people in provinces only). */
+    const onMap = (running: boolean): (HTMLElement | null)[] => {
+      if (running) addWhat = 'people';
+      return [
+        h('h3', {}, 'On the map'),
+        choice<'select' | 'add'>('Map tool', [{ value: 'select', label: 'Select & move' }, { value: 'add', label: running ? 'Add people' : 'Add' }], mode, (v) => { mode = v; render(); }),
+        mode === 'add'
+          ? h('div', { class: 'group' },
+              running ? null : choice<'tribe' | 'dawn' | 'people'>('What', [{ value: 'tribe', label: 'A tribe' }, { value: 'dawn', label: 'The dawn city' }, { value: 'people', label: 'People in provinces' }], addWhat, (v) => { addWhat = v; render(); }),
+              h('div', { class: 'field' }, h('label', {}, 'Race'), h('select', { onchange: (e: Event) => { addRace = (e.target as HTMLSelectElement).value; } }, ...ok.map((o) => h('option', { value: o.race.id, selected: o.race.id === addRace }, raceName(o.race.id))))),
+              addWhat === 'tribe'
+                ? choice<'new' | 'selected'>('Clan', [{ value: 'new', label: 'A new clan' }, { value: 'selected', label: 'The selected tribe’s clan', disabled: selected === null }], addClan, (v) => { addClan = v; })
+                : null,
+              addWhat === 'people'
+                ? h('div', {},
+                    choice<'density' | 'count'>('Set', [{ value: 'density', label: 'A density' }, { value: 'count', label: 'People per province' }], addBy, (v) => { addBy = v; render(); }),
+                    addBy === 'density'
+                      ? h('div', {},
+                          h('div', { class: 'field' }, h('span', { class: 'label' }, 'Density (people per sq mi)'),
+                            h('div', { class: 'density-picks', role: 'radiogroup', 'aria-label': 'Density' },
+                              ...DENSITY_PICKS.map(([v, name]) => h('button', { type: 'button', role: 'radio', 'aria-checked': v === addDensity ? 'true' : 'false', class: 'density-pick', onclick: () => { addDensity = v; render(); } },
+                                h('span', { class: 'density-swatch', style: `background:${v ? densityColour(v) ?? 'transparent' : 'transparent'}` }),
+                                h('span', {}, name), h('span', { class: 'muted' }, v ? ` ${perSqMi(v)}` : ''))))),
+                          numberField({ label: 'Or exactly (per sq mi)', value: addDensity, min: 0, max: 1000, step: 0.5, change: (v) => { addDensity = Math.max(0, Math.min(1000, v)); } }),
+                          h('p', { class: 'muted small' }, `Each province you paint gets this many people for every square mile of it (a 1,000 sq mi province at ${perSqMi(addDensity)} gets about ${Math.round(addDensity * 1000).toLocaleString()}). The swatches are the population heat map’s colours, which are deepest from 20 a square mile. For how many the land can hold, see View → Food capacity: farmers fill up to it, foragers far below it.`),
+                        )
+                      : null,
+                    addBy === 'count' ? h('div', { class: 'field' }, h('label', {}, 'People per province'), h('select', { onchange: (e: Event) => { addPeople = Number((e.target as HTMLSelectElement).value); render(); } }, ...[0, 100, 250, 500, 1000, 2500, 5000, 10000, 25000].map((v) => h('option', { value: String(v), selected: v === addPeople }, v ? v.toLocaleString() : 'None (clear)')))) : null,
+                    addBy === 'count' ? numberField({ label: 'Or exactly', value: addPeople, min: 0, max: 100000, step: 50, change: (v) => { addPeople = Math.max(0, Math.min(100000, Math.round(v))); } }) : null,
+                    choice<'nearest' | 'selected'>('Whose people', [{ value: 'nearest', label: 'The nearest clan of the race' }, { value: 'selected', label: 'The selected one’s clan', disabled: selected === null }], addPeopleClan, (v) => { addPeopleClan = v; }),
+                  )
+                : null,
+              h('p', { class: 'muted small' }, addWhat === 'dawn' ? 'Click the map to set the race’s dawn city there (each race has one: if it has one already, it moves).' : addWhat === 'people' ? 'Click a province, or drag across several, to give each that density (or number) of the race living in its countryside (it replaces the race’s people already there; None clears them). They are the clan’s people, of its culture and faith, and the clan takes any province no one holds. A farming clan’s people fill the land up to what its farms feed; others live off the wild, which feeds far fewer, so the rest die back. Show the population heat map (View) to see them.' : 'Click the map to place a tribe there.'),
+            )
+          : h('p', { class: 'muted small' }, running ? 'Click a tribe or settlement to see it; drag it to move it by hand (a tribe’s grounds move with it; a town keeps its realm’s land, and takes any unheld land round its new place).' : 'Click a tribe or dawn city to see it; drag it to move it (a tribe’s summer and winter grounds move with it).'),
+      ];
+    };
     if (!s.started) {
       // Setting up: which races, how many tribes, placed automatically, then by hand.
       if (!ok.length) {
@@ -2413,37 +2469,7 @@ export function createPeoples(d: PeoplesDeps): Peoples {
           const cities = s.settlements.length;
           toast(s.tribes.length || cities ? `Placed ${cities ? `${cities} dawn ${cities === 1 ? 'city' : 'cities'} and ` : ''}${s.tribes.length} tribes in ${s.clans.length} clans.` : 'No land here suits them: paint some land first, or check the races’ climates in the Library.');
         } }, s.tribes.length || s.settlements.length ? 'Place again automatically' : 'Place automatically'),
-        h('h3', {}, 'On the map'),
-        choice<'select' | 'add'>('Map tool', [{ value: 'select', label: 'Select & move' }, { value: 'add', label: 'Add' }], mode, (v) => { mode = v; render(); }),
-        mode === 'add'
-          ? h('div', { class: 'group' },
-              choice<'tribe' | 'dawn' | 'people'>('What', [{ value: 'tribe', label: 'A tribe' }, { value: 'dawn', label: 'The dawn city' }, { value: 'people', label: 'People in provinces' }], addWhat, (v) => { addWhat = v; render(); }),
-              h('div', { class: 'field' }, h('label', {}, 'Race'), h('select', { onchange: (e: Event) => { addRace = (e.target as HTMLSelectElement).value; } }, ...ok.map((o) => h('option', { value: o.race.id, selected: o.race.id === addRace }, raceName(o.race.id))))),
-              addWhat === 'tribe'
-                ? choice<'new' | 'selected'>('Clan', [{ value: 'new', label: 'A new clan' }, { value: 'selected', label: 'The selected tribe’s clan', disabled: selected === null }], addClan, (v) => { addClan = v; })
-                : null,
-              addWhat === 'people'
-                ? h('div', {},
-                    choice<'density' | 'count'>('Set', [{ value: 'density', label: 'A density' }, { value: 'count', label: 'People per province' }], addBy, (v) => { addBy = v; render(); }),
-                    addBy === 'density'
-                      ? h('div', {},
-                          h('div', { class: 'field' }, h('span', { class: 'label' }, 'Density (people per sq mi)'),
-                            h('div', { class: 'density-picks', role: 'radiogroup', 'aria-label': 'Density' },
-                              ...DENSITY_PICKS.map(([v, name]) => h('button', { type: 'button', role: 'radio', 'aria-checked': v === addDensity ? 'true' : 'false', class: 'density-pick', onclick: () => { addDensity = v; render(); } },
-                                h('span', { class: 'density-swatch', style: `background:${v ? densityColour(v) ?? 'transparent' : 'transparent'}` }),
-                                h('span', {}, name), h('span', { class: 'muted' }, v ? ` ${perSqMi(v)}` : ''))))),
-                          numberField({ label: 'Or exactly (per sq mi)', value: addDensity, min: 0, max: 1000, step: 0.5, change: (v) => { addDensity = Math.max(0, Math.min(1000, v)); } }),
-                          h('p', { class: 'muted small' }, `Each province you paint gets this many people for every square mile of it (a 1,000 sq mi province at ${perSqMi(addDensity)} gets about ${Math.round(addDensity * 1000).toLocaleString()}). The swatches are the population heat map’s colours, which are deepest from 20 a square mile. For how many the land can hold, see View → Food capacity: farmers fill up to it, foragers far below it.`),
-                        )
-                      : null,
-                    addBy === 'count' ? h('div', { class: 'field' }, h('label', {}, 'People per province'), h('select', { onchange: (e: Event) => { addPeople = Number((e.target as HTMLSelectElement).value); render(); } }, ...[0, 100, 250, 500, 1000, 2500, 5000, 10000, 25000].map((v) => h('option', { value: String(v), selected: v === addPeople }, v ? v.toLocaleString() : 'None (clear)')))) : null,
-                    addBy === 'count' ? numberField({ label: 'Or exactly', value: addPeople, min: 0, max: 100000, step: 50, change: (v) => { addPeople = Math.max(0, Math.min(100000, Math.round(v))); } }) : null,
-                    choice<'nearest' | 'selected'>('Whose people', [{ value: 'nearest', label: 'The nearest clan of the race' }, { value: 'selected', label: 'The selected one’s clan', disabled: selected === null }], addPeopleClan, (v) => { addPeopleClan = v; }),
-                  )
-                : null,
-              h('p', { class: 'muted small' }, addWhat === 'dawn' ? 'Click the map to set the race’s dawn city there (each race has one: if it has one already, it moves).' : addWhat === 'people' ? 'Click a province, or drag across several, to give each that density (or number) of the race living in its countryside (it replaces the race’s people already there; None clears them). They are the clan’s people, of its culture and faith, and the clan takes any province no one holds. A farming clan’s people fill the land up to what its farms feed; others live off the wild, which feeds far fewer, so the rest die back. Show the population heat map (View) to see them.' : 'Click the map to place a tribe there.'),
-            )
-          : h('p', { class: 'muted small' }, 'Click a tribe or dawn city to see it; drag it to move it (a tribe’s summer and winter grounds move with it).'),
+        ...onMap(false),
       );
     } else {
       // Running: how things stand.
@@ -2453,6 +2479,10 @@ export function createPeoples(d: PeoplesDeps): Peoples {
       parts.push(
         h('p', { class: 'summary' }, `${dateText(s.day)}\n${s.tribes.length} tribes and ${living.length} settlements in ${s.clans.length} clans, ${Math.round(people).toLocaleString()} people`),
       );
+      if (ok.length) {
+        if (!addRace || !ok.some((o) => o.race.id === addRace)) addRace = ok[0].race.id;
+        parts.push(...(onMap(true).filter(Boolean) as HTMLElement[]));
+      }
       const clanRows = [...s.clans]
         .map((cn) => ({ cn, tribes: [...s.tribes.filter((t) => t.clan === cn.id), ...s.settlements.filter((q) => !q.ruined && q.clan === cn.id)] }))
         .sort((a, b) => b.tribes.reduce((n, t) => n + t.pop, 0) - a.tribes.reduce((n, t) => n + t.pop, 0))

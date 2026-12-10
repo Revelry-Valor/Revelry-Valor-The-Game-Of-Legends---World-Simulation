@@ -74,6 +74,10 @@ interface Reach {
   key?: string;
 }
 const reaches = new WeakMap<Settlement, Reach>();
+/** Forget what a settlement's reach was worked out to be (it has been moved). */
+export function forgetReach(st: Settlement): void {
+  reaches.delete(st);
+}
 export function reachOf(env: Env, st: Settlement, r: number, cellsNear: (x: number, y: number, r: number) => number[], key = ''): Reach {
   const old = reaches.get(st);
   if (old && old.env === env && old.r === r && (old.key ?? '') === key) return old;

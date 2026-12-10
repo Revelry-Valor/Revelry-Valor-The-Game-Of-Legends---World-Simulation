@@ -6,7 +6,7 @@ import { defaultSettings } from '../src/core/settings';
 import { KM_PER_DEGREE } from '../src/core/units';
 import type { Library } from '../src/core/library';
 import { buildEnv, type Env } from '../src/sim/env';
-import { addDawnCity, addTribe, attractionFor, clanLand, eligibleRaces, newSim, placeStart, populateProvince, stepDays, techOutlook } from '../src/sim/sim';
+import { addDawnCity, addTribe, attractionFor, clanLand, eligibleRaces, moveSettlement, newSim, placeStart, populateProvince, stepDays, techOutlook } from '../src/sim/sim';
 import { cultureOf } from '../src/sim/culture';
 import { countryOf } from '../src/sim/pops';
 import { DAYS_PER_YEAR, dateText, type Clan, type Hero, type RealmRelation, type Settlement, type SimState } from '../src/sim/state';
@@ -376,6 +376,33 @@ describe('the population brush (Peoples tab)', () => {
     populateProvince(sim, env, lib, humanId(), p, 800, city.clan);
     stepDays(sim, env, lib, DAYS_PER_YEAR);
     expect(inP()).toBeGreaterThan(400);
+  }, 120000);
+});
+
+describe('moving a town by hand in a running world', () => {
+  it('moves it, keeps its realm’s land, and lets go of the ways worked out for the old place', () => {
+    const sim = newSim(env, 48);
+    const att = attractionFor(env, lib, humanId())!;
+    const ok = (q: number) => q >= 0 && env.land[q] && att.score(q) >= 0;
+    const at = (q: number) => ({ x: env.x0 + (q % env.w) * env.step, y: env.y0 + Math.floor(q / env.w) * env.step });
+    const ks = [...env.land.keys()].filter(ok);
+    const k = ks[0];
+    const far = ks.find((q) => Math.hypot(at(q).x - at(k).x, at(q).y - at(k).y) > env.step * 8)!;
+    const city = addDawnCity(sim, env, lib, humanId(), at(k).x, at(k).y, 800, ['agriculture'])!;
+    const other = addDawnCity(sim, env, lib, elfId(), at(far).x + env.step * 2, at(far).y, 300, ['agriculture']);
+    sim.started = true;
+    const held = clanLand(sim, env).get(city.clan) ?? 0;
+    const village = { ...city, id: sim.nextId++, kind: 'village' as const, name: 'Joined', pop: 50, partOf: city.id };
+    sim.settlements.push(village);
+    if (other) sim.routes.push({ a: city.id, b: other.id, trips: 3, worth: 10, last: sim.day, path: [k, k + 1], scouted: 3 });
+    moveSettlement(sim, env, lib, city.id, at(far).x, at(far).y);
+    expect(Math.hypot(city.x - at(far).x, city.y - at(far).y)).toBeLessThan(env.step * 2);
+    expect(clanLand(sim, env).get(city.clan) ?? 0).toBeGreaterThanOrEqual(held);
+    expect(village.partOf).toBeUndefined();
+    if (other) expect(sim.routes[0].path).toBeUndefined();
+    // It lives on in its new place.
+    stepDays(sim, env, lib, 60);
+    expect(sim.settlements.find((q) => q.id === city.id)!.pop).toBeGreaterThan(0);
   }, 120000);
 });
 

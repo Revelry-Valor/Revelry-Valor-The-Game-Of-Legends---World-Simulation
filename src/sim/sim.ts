@@ -15,7 +15,7 @@ import { bindProvinces, claimNear, heldArea, holderOf, provAt, provinceSpan, pro
 import { landCell, PLANT_K, type Env } from './env';
 import { attraction, hardBirths, hardDeaths, type Wants } from './attraction';
 import { adaptYear } from './adapt';
-import { economyMonth, newEconomy } from './economy';
+import { economyMonth, forgetReach, newEconomy } from './economy';
 import { caravansDay, tradeMonth, type TradeContext } from './trade';
 import { WAYS, waysYear } from './ways';
 import { markThinned, thinned } from './thinned';
@@ -635,6 +635,19 @@ export function moveSettlement(sim: SimState, env: Env, lib: Library, id: number
   ({ x, y } = landPoint(env, x, y));
   st.x = x;
   st.y = y;
+  if (sim.started) {
+    // Moved by hand in a running world: its land stays its realm's; what was worked out for the
+    // old place is let go. The ways it built stay where they are; traders find the new way to it.
+    forgetReach(st);
+    for (const r of sim.routes) if (r.a === id || r.b === id) [r.path, r.scouted] = [undefined, undefined];
+    for (const cv of sim.caravans) if (cv.from === id || cv.to === id) [cv.path, cv.at] = [undefined, undefined];
+    sim.tunnels = sim.tunnels?.filter((t) => t.a !== id && t.b !== id);
+    // Its joined villages stand apart now if it went far, as it does if it was one.
+    const far = (q: Settlement) => dist(env, q.x, q.y, st.x, st.y) > env.step * 3;
+    for (const v of sim.settlements) if (v.partOf === id && far(v)) v.partOf = undefined;
+    const town = st.partOf !== undefined ? sim.settlements.find((q) => q.id === st.partOf) : undefined;
+    if (town && far(town)) st.partOf = undefined;
+  }
   if (ri) claimAround(sim, env, x, y, settleRange(ri, st), st.clan);
 }
 export function removeSettlement(sim: SimState, id: number, env?: Env): void {
@@ -656,7 +669,7 @@ function claimAround(sim: SimState, env: Env, x: number, y: number, r: number, c
   claimNear(sim, env, x, y, Math.max(r, provinceSpan(env, x, y) * 1.15), clan, (fx, fy, k) => beyondBarrier(env, fx, fy, k));
 }
 
-/** Move a tribe (while setting up): it moves its grounds with it. */
+/** Move a tribe (while setting up, or by hand in a running world): it moves its grounds with it. */
 export function moveTribe(sim: SimState, env: Env, lib: Library, id: number, x: number, y: number): void {
   const t = sim.tribes.find((q) => q.id === id);
   if (!t) return;
@@ -665,6 +678,7 @@ export function moveTribe(sim: SimState, env: Env, lib: Library, id: number, x: 
   t.summer = { x, y };
   t.winter = { x, y };
   t.target = null;
+  [t.way, t.wayAt, t.wayTo, t.wayDay] = [undefined, undefined, undefined, undefined];
   chooseGrounds(sim, env, lib, t);
 }
 
