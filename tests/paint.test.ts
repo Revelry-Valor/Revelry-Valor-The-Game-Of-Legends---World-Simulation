@@ -205,6 +205,19 @@ describe('by fresh water: banks, deltas, lake shores', () => {
     expect(f.bank[2]).toBeGreaterThan(0.5);
     expect(f.bank[39]).toBeLessThan(f.bank[2]);
   });
+  it('a river rubbed out with the river eraser takes its green banks with it, where it is erased', () => {
+    const land: [BrushId, number[], Partial<Stroke>?] = ['land', [0, 0, 1200, 0], { size: 900 }];
+    const river: [BrushId, number[], Partial<Stroke>?] = ['river', [100, 0, 1100, 0], { size: 12, strength: 1 }];
+    const col = (x: number) => ({ x0: x, y0: 0, px: 1, w: 1, h: 40 });
+    // Rubbed out from 400 to 800 with a narrow eraser: no water, banks or floodplain left there.
+    const s = paint(land, river, ['river', [400, 0, 800, 0], { size: 6, erase: true }]);
+    const f = evaluate(s, col(600), o);
+    expect(f.water[0]).toBeLessThan(0.05);
+    expect(Math.max(...f.bank)).toBe(0);
+    expect(Math.max(...f.flood)).toBe(0);
+    // Where it isn't erased, it stays.
+    expect(evaluate(s, col(1000), o).bank[2]).toBeGreaterThan(0.5);
+  });
   it('a lake no river drains is closed; one with a river flowing out is not', () => {
     const lake: [BrushId, number[], Partial<Stroke>?] = ['lake', [500, 0], { size: 100 }];
     const land: [BrushId, number[], Partial<Stroke>?] = ['land', [0, 0, 1200, 0], { size: 900 }];

@@ -279,6 +279,45 @@ export function lakeIsClosed(surface: Surface, lake: Stroke): boolean {
 }
 
 /** Brush coverage 0–1 from how far inside the stroke a point is, with a soft and ragged edge. */
+/**
+ * Where along a river (sampled every `step` km) its course has been rubbed out by a river-eraser
+ * stroke drawn after it: a point of the course inside the eraser's dabs is gone. Null if none is.
+ */
+function erasedStretches(surface: Surface, river: Stroke, info: RiverInfo, px: number): (Uint8Array & { step: number }) | null {
+  const after = surface.strokes.slice(surface.strokes.indexOf(river) + 1).filter((q) => q.brush === 'river' && q.erase && q.pts.length >= 2);
+  if (!after.length) return null;
+  const step = Math.max(0.25, px * 0.5);
+  const n = Math.max(1, Math.ceil(info.total / step) + 1);
+  const out = Object.assign(new Uint8Array(n), { step });
+  let any = false;
+  const segDist = (x: number, y: number, ax: number, ay: number, bx: number, by: number) => {
+    const dx = bx - ax;
+    const dy = by - ay;
+    const l2 = dx * dx + dy * dy;
+    const u = l2 > 0 ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / l2)) : 0;
+    return Math.hypot(x - ax - u * dx, y - ay - u * dy);
+  };
+  for (let k = 0; k < n; k++) {
+    const [x, y] = pointAt(info, k * step);
+    for (const q of after) {
+      const p = q.pts;
+      const r = q.size / 2;
+      let hit = false;
+      for (let m = 0; m + 1 < p.length && !hit; m += 2) {
+        const bx = m + 3 < p.length ? p[m + 2] : p[m];
+        const by = m + 3 < p.length ? p[m + 3] : p[m + 1];
+        if (segDist(x, y, p[m], p[m + 1], bx, by) < r) hit = true;
+      }
+      if (hit) {
+        out[k] = 1;
+        any = true;
+        break;
+      }
+    }
+  }
+  return any ? out : null;
+}
+
 function edge(s: Stroke, x: number, y: number, e: number, _r: number, px: number, seed: number): number {
   // One scale for the whole stroke, so the edge is continuous where neighbouring dabs differ in size.
   const r = s.size / 2;
@@ -701,7 +740,11 @@ export function evaluate(surface: Surface, g: Grid, o: Options): Fields {
         rivers ??= riverNetwork(surface);
         const info = rivers.get(s.id);
         if (!info) break;
+        // Stretches rubbed out later with the river eraser take their banks, floodplain and delta
+        // with them, not only the water.
+        const gone = erasedStretches(surface, s, info, px);
         lineStroke(s, g, o, (i, _x, _y, d, t) => {
+          if (gone && gone[Math.min(gone.length - 1, Math.max(0, Math.round(t / gone.step)))]) return;
           const flow = flowAt(info, t);
           const w = widthForFlow(flow) / 2;
           // Like a map, rivers are drawn a little wider than life so they read at any zoom, and
