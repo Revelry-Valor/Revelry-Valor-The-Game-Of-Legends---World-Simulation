@@ -5,7 +5,7 @@ import { brushDefaults, type BrushId, type Stroke, type Surface } from '../src/c
 import { defaultSettings } from '../src/core/settings';
 import { attraction, provinceAttraction, provinceLiving, rainFed, SHORT_WALK_KM, type Wants } from '../src/sim/attraction';
 import { buildEnv, type Env } from '../src/sim/env';
-import { attractionFor, wantsOf, raceInfo } from '../src/sim/sim';
+import { attractionFor, wantsOf, raceInfo, tribeInfo } from '../src/sim/sim';
 
 const settings = defaultSettings({ widthKm: 3000, heightKm: 2000, northLatitude: 45, seed: 12 });
 const surface: Surface = { strokes: [], nextId: 1 };
@@ -124,5 +124,41 @@ describe('where peoples live: requirements and attraction', () => {
     const pa = provinceAttraction(env, wants(), cells)!;
     expect(pa.off).toBeLessThan(1);
     expect(pa.score).toBeGreaterThan(0);
+  });
+});
+
+describe('tribes in the most severe country (step 4 of peoples spreading)', () => {
+  it('lets a tribe camp where water is within its travel, or it is rained on now and then; families and towns still may not', () => {
+    // A people that must live right by fresh water (High), a tribe walking about 45 km to water and back.
+    const base = wants({ water: 'High' });
+    const tribe = { ...base, tribal: { travelKm: 45 } };
+    const travel = [...env.land.keys()].find((k) => env.land[k] && !env.fresh[k] && env.freshKm![k] > 5 && env.freshKm![k] < 40);
+    expect(travel).toBeDefined();
+    expect(attraction(env, base, travel!).off).not.toBe('');
+    const a = attraction(env, tribe, travel!);
+    expect(a.off).toBe('');
+    expect(a.desertCamp).toBe(true);
+    expect(a.waterWhy).toMatch(/goes to it and back/);
+    expect(a.score).toBeLessThan(attraction(env, base, [...env.fresh.keys()].find((k) => env.fresh[k] && env.land[k])!).score);
+    // Far from any water: only the odd rain will do.
+    const far = [...env.land.keys()].filter((k) => env.land[k] && env.freshKm![k] > 60);
+    const rainOf = (k: number) => Math.max(env.rain![0][k], env.rain![1][k]);
+    const rained = far.find((k) => rainOf(k) >= 0.06);
+    if (rained !== undefined) expect(attraction(env, tribe, rained).waterWhy).toMatch(/rained on now and then/);
+    const parched = far.find((k) => rainOf(k) < 0.06);
+    if (parched !== undefined) expect(attraction(env, tribe, parched).off).not.toBe('');
+  });
+
+  it('makes such a camp hard on the tribe: the sim asks it of tribes only, and counts it harder country', () => {
+    const lib = defaultLibrary();
+    const human = lib.species.find((s) => s.name === 'Human')!.races[0];
+    human.living.water = 'High';
+    const ri = raceInfo(lib, human.id)!;
+    const travel = [...env.land.keys()].find((k) => env.land[k] && !env.fresh[k] && env.freshKm![k] > 5 && env.freshKm![k] < 40)!;
+    const t = attractionFor(env, lib, human.id)!;
+    expect(t.score(travel)).toBe(-1);
+    const w = wantsOf(env, tribeInfo(ri));
+    expect(w.tribal?.travelKm).toBeGreaterThan(30);
+    expect(attraction(env, w, travel).desertCamp).toBe(true);
   });
 });

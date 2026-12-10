@@ -1497,6 +1497,15 @@ On the stand-in world, one culture (the Torka) learned it within the first ten y
 
 On the stand-in world none broke off in 80 years: its land is far from full, so crowded provinces always had emptier neighbours to spread into. It shows on hemmed-in land: islands, valleys walled by mountains, or land boxed in by full neighbours.
 
+**Built: step 4, tribes in the most severe country** (`sim/attraction.ts`, `sim/sim.ts` `tribeInfo`). Deep desert, too dry even for water skins, stays closed to families and towns. A race that can live there by its own nature (its water need and habitat ranges in the Library) lives there as anywhere. A tribe can camp there in two cases:
+
+- **Water within its travel.** Fresh water within about three days' walk at its pace (about 45 km for most peoples; six days, about 90 km, with water skins). It goes to the water and back.
+- **The odd rain.** It is rained on now and then (a season with at least half the rain that counts as wet), and it lives off the rain pools.
+
+Such a camp draws a tribe little (water 0.35 or 0.3 against 1 by a river) and is hard on it (a climate factor of 0.5: fewer births, more deaths). The rule is asked only for a tribe's camps (its summer and winter grounds, and its people's lives there). Placing tribes at the start, families spreading, villages forming and a tribe settling down keep to land the race can live on. So a desert camp never becomes a town, unless the land itself changes or the people learn to live there.
+
+The stand-in world has no tribes, so this is checked by tests only.
+
 **Designer's notes: towns on the coast**
 - A dawn city (or any town) stands exactly where it is dropped, right up to the painted coast; it no longer snaps to the nearest of the climate's points (10–20 km apart), which could pull it inland or refuse a drop by the sea. The page gives the simulation the painted land itself for this.
 - For its food, trade, roads and province, a town on the coast whose own climate point is sea uses the nearest land point by it.

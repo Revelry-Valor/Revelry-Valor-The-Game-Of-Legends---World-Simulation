@@ -59,6 +59,11 @@ export interface Wants {
   water?: string;
   /** It knows water skins (its culture learned to live in dry country): WATER_SKINS. */
   dryWays?: boolean;
+  /**
+   * A tribe, camping (not families or towns): in the most severe country it can camp where fresh
+   * water is within its travel (it goes to it and back), or where it is rained on now and then.
+   */
+  tribal?: { travelKm: number };
   /** What draws it most: food, water, resources and trade, each 0 to 2 (1 usual). */
   priorities?: { food: number; water: number; resources: number; trade: number };
   /** What its culture's ways draw it to at a point (a seafaring people to coasts…; culture.ts). */
@@ -99,6 +104,8 @@ export interface Attraction {
   water: number;
   /** Off limits for want of water, but a people knowing water skins could live there (dry country pioneers can learn). */
   dryLearnable?: boolean;
+  /** A tribe's camp in severe country, on water it travels to or the odd rain: hard on it. */
+  desertCamp?: boolean;
   waterWhy: string;
   /** Climate: 1 within all tolerances, less the harsher it is; and what is too much. */
   climate: number;
@@ -151,6 +158,13 @@ export function attraction(env: Env, w: Wants, k: number): Attraction {
   else if (fk <= need.walkKm) [water, waterWhy] = [need.walkKm > SHORT_WALK_KM ? Math.max(0.6, 0.85 - fk / 100) : 0.75, `fresh water ${Math.round(fk)} km off`];
   else if (rainFed(env, k, need.rain)) [water, waterWhy] = [0.6, 'wet enough to live off the rain'];
   else waterWhy = need.rain === 'never' ? `must live right by fresh water (nearest ${Number.isFinite(fk) ? `${Math.round(fk)} km` : 'far'} off)` : Number.isFinite(fk) ? `no fresh water within a ${need.walkKm > SHORT_WALK_KM ? 'long' : 'short'} walk (nearest ${Math.round(fk)} km), and too dry to live off the rain` : 'no fresh water, and too dry to live off the rain';
+  // A tribe in the most severe country: water within its travel, or the odd rain.
+  let desertCamp = false;
+  if (!water && w.tribal && !need.none) {
+    const someRain = Math.max(env.rain?.[0][k] ?? 0, env.rain?.[1][k] ?? 0) >= RAIN_WET * 0.5;
+    if (fk <= w.tribal.travelKm) [water, waterWhy, desertCamp] = [0.35, `fresh water ${Math.round(fk)} km off: the tribe goes to it and back`, true];
+    else if (someRain) [water, waterWhy, desertCamp] = [0.3, 'rained on now and then: the tribe lives off the rain pools', true];
+  }
   const pri = w.priorities ?? { food: 1, water: 1, resources: 1, trade: 1 };
   // How much being right by the water matters to them (1 usual; 0 not at all, 2 twice as much).
   if (water > 0) water = Math.pow(water, pri.water);
@@ -181,7 +195,7 @@ export function attraction(env: Env, w: Wants, k: number): Attraction {
   const trade = Math.min(0.25, (env.coast[k] ? 0.15 : 0) + (env.fresh[k] ? 0.15 : 0));
   const mana = w.manaSensitive ? 0.5 * (env.manaBase[k] - 0.2) : 0;
   const pulls = Math.max(0, food * pri.food + prefer + resources * pri.resources + trade * pri.trade) + mana;
-  const a: Attraction = { off: '', water, waterWhy, climate, harsh, food: food * pri.food, prefer, resources: resources * pri.resources, trade: trade * pri.trade, mana, score: water * climate * pulls };
+  const a: Attraction = { off: '', water, waterWhy, ...(desertCamp ? { desertCamp } : {}), climate, harsh, food: food * pri.food, prefer, resources: resources * pri.resources, trade: trade * pri.trade, mana, score: water * climate * pulls };
   if (!water) {
     a.off = waterWhy;
     // Dry country with a wet season, or water within a longer walk: water skins would do.

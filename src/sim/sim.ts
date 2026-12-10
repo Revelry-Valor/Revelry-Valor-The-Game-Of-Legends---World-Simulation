@@ -89,6 +89,8 @@ export interface RaceInfo {
   adapt: { heat: number; cold: number; wet: number; dry: number; altitude: number };
   /** Its culture knows water skins: it can live in dry country (attraction.ts WATER_SKINS). */
   dryWays?: boolean;
+  /** Asked for a tribe's camps (tribeInfo): water within its travel, or the odd rain, will do. */
+  tribal?: boolean;
   /** The summed effect of its traits on a target (e.g. 'Cold tolerance'). */
   traitEffect(target: string): number;
 }
@@ -460,6 +462,8 @@ export function wantsOf(env: Env, ri: RaceInfo): Wants & { tolerances: Tolerance
     passable: (k) => passable(env, ri, k),
     water: own?.water || 'Normal',
     ...(ri.dryWays ? { dryWays: true } : {}),
+    // A tribe goes to water and back: about three days' walk (six with water skins).
+    ...(ri.tribal ? { tribal: { travelKm: ri.speed * (ri.dryWays ? 6 : 3) } } : {}),
     priorities: own?.priorities ?? { food: 1, water: 1, resources: 1, trade: 1 },
     lean: Object.keys(ri.leans ?? {}).length ? (k) => leanAt(env, ri.leans, k) : undefined,
   };
@@ -497,6 +501,15 @@ function liveScore(env: Env, ri: RaceInfo, k: number, _cl?: { zone: Int8Array })
  * How hard the climate is on a race at a point (attraction.ts): 1 within all its tolerances,
  * less the further past them (under about 0.6, past its survivable limits: very hard, but livable).
  */
+/** The same race, asked for a tribe's camps: in the most severe country, water within its travel or the odd rain will do (attraction.ts). */
+/** How hard a tribe's camp in severe country is on it (a climate factor). */
+const DESERT_CAMP_HARD = 0.5;
+const tribeInfos = new WeakMap<RaceInfo, RaceInfo>();
+export function tribeInfo(ri: RaceInfo): RaceInfo {
+  let t = tribeInfos.get(ri);
+  if (!t) tribeInfos.set(ri, (t = { ...ri, tribal: true }));
+  return t;
+}
 function climateAt(env: Env, ri: RaceInfo, k: number): number {
   if (k < 0) return 1;
   const A = placeCache(env, ri);
@@ -521,7 +534,7 @@ function fillPlace(env: Env, ri: RaceInfo, A: { score: Float32Array; climate: Fl
   if (!wm || wm.env !== env) wantsMemo.set(ri, (wm = { env, w: wantsOf(env, ri) }));
   const a = attraction(env, wm.w, k);
   A.score[k] = a.score;
-  A.climate[k] = a.off && !a.water && a.climate === 0 ? 1 : a.climate;
+  A.climate[k] = a.off && !a.water && a.climate === 0 ? 1 : a.climate * (a.desertCamp ? DESERT_CAMP_HARD : 1);
 }
 
 /**
@@ -766,7 +779,8 @@ function groundScore(sim: SimState, env: Env, ri: RaceInfo, t: Tribe, x: number,
   const owner = sim.owner[k];
   const land = owner === t.clan ? 0.15 : owner < 0 ? 0.08 : -0.3;
   // Where they would live at all (water, a climate they can bear): and how much it draws them.
-  const live = liveScore(env, ri, k);
+  // A tribe camps where water within its travel, or the odd rain, will do.
+  const live = liveScore(env, tribeInfo(ri), k);
   if (live < 0) return -Infinity;
   const warmth = summerLocal ? 0 : 0.4 * Math.max(0, Math.min(1, (env.temp[s][k] + 15) / 25));
   return food + 0.5 * live + warmth + land - crowd * 0.4;
@@ -1157,7 +1171,7 @@ function monthly(sim: SimState, env: Env, lib: Library, info: Info): void {
     // People: births and deaths, with hunger.
     const f = Math.min(1.2, t.fed);
     // Past what they can bear (attraction.ts), fewer are born and more die.
-    const hc = climateAt(env, ri, cellOf(env, t.x, t.y));
+    const hc = climateAt(env, tribeInfo(ri), cellOf(env, t.x, t.y));
     const births = (ri.births / 12) * Math.min(1, f) * (f >= 1 ? 1.3 : 1) * cfx.births * hardBirths(hc);
     const deaths = ri.deaths / 12 + (f < 1 ? ((1 - f) * 0.5 * cfx.famine) / 12 : 0) + (ri.deaths * hardDeaths(hc)) / 12;
     const change = t.pop * (births - deaths);
