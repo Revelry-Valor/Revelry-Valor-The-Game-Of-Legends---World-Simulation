@@ -5,7 +5,7 @@ import type { Library } from '../src/core/library';
 import { brushDefaults, type BrushId, type Stroke, type Surface } from '../src/core/paint';
 import { defaultSettings } from '../src/core/settings';
 import { buildEnv, type Env } from '../src/sim/env';
-import { betterWays, findWay, groundCost, SCOUT_TRIPS, traderWay, wayCost } from '../src/sim/roads';
+import { betterWays, findWay, groundCost, SCOUT_TRIPS, PATH_WEAR, traderWay, villagePaths, walkingLinks, wayCost } from '../src/sim/roads';
 import { addDawnCity, newSim, stepDays } from '../src/sim/sim';
 import { newEconomy } from '../src/sim/economy';
 import type { Route } from '../src/sim/state';
@@ -137,4 +137,50 @@ describe('roads (step 4)', () => {
     const worn = r.path!.filter((k) => sim.way[k] >= 1).length;
     expect(worn).toBeGreaterThan(r.path!.length * 0.5);
   }, 180000);
+});
+
+describe('village paths (roads from the bottom up, step 1)', () => {
+  const flat = (ax: number, ay: number, bx: number, by: number) => Math.hypot(bx - ax, by - ay);
+  const linked = (links: [number, number][], a: number, b: number) => links.some(([i, j]) => (i === a && j === b) || (i === b && j === a));
+
+  it('links a row of villages each to the next, not past one to the one beyond', () => {
+    const row = [{ x: 0, y: 0 }, { x: 12, y: 1 }, { x: 25, y: 0 }];
+    const links = walkingLinks(row, 30, flat);
+    expect(linked(links, 0, 1)).toBe(true);
+    expect(linked(links, 1, 2)).toBe(true);
+    expect(linked(links, 0, 2)).toBe(false);
+  });
+
+  it('gives a village with neighbours spread all round it a path to each; leaves out those beyond a day’s walk', () => {
+    const hub = [{ x: 0, y: 0 }, ...Array.from({ length: 6 }, (_, i) => ({ x: 20 * Math.cos((i * Math.PI) / 3), y: 20 * Math.sin((i * Math.PI) / 3) })), { x: 60, y: 0 }];
+    const links = walkingLinks(hub, 30, flat);
+    for (let i = 1; i <= 6; i++) expect(linked(links, 0, i)).toBe(true);
+    expect(links.some(([i, j]) => i === 7 || j === 7)).toBe(false);
+  });
+
+  it('keeps a direct path where the other village is off to the side, not on the way', () => {
+    const pts = [{ x: 0, y: 0 }, { x: 20, y: 0 }, { x: 0, y: 10 }];
+    expect(linked(walkingLinks(pts, 30, flat), 0, 1)).toBe(true);
+  });
+
+  it('wears the paths over the land between settlements and farm villages, so trails form where they are busy', () => {
+    const sim = newSim(env, 3);
+    const a = addDawnCity(sim, env, lib, lib.species.find((s) => s.name === 'Human')!.races[0].id, 1100, 1000, 300)!;
+    const b = { ...a, id: sim.nextId++, kind: 'village' as const, x: 1100 + 25, y: 1000, pop: 60, partOf: undefined };
+    const far = { ...b, id: sim.nextId++, x: 1100 + 200 };
+    sim.settlements.push(b, far);
+    // A farm village off by the far settlement.
+    sim.sites = { 1: [{ id: 1, name: 'Ash', x: 1100 + 210, y: 1000, pop: 150, founded: 0, culture: '' }] };
+    const paths = villagePaths(sim, env, 30, PATH_WEAR, cellAt, flat);
+    expect(paths).toHaveLength(2);
+    expect(paths.map((p) => [p.a.key, p.b.key].sort().join('|')).sort()).toEqual([[`s${a.id}`, `s${b.id}`].sort().join('|'), [`s${far.id}`, 'v1:1'].sort().join('|')].sort());
+    for (const k of paths[0].cells) expect(sim.traffic[k]).toBeGreaterThan(0);
+    // Walked year after year (traffic fading as it does), the busier path wears into a trail.
+    for (let y = 0; y < 8; y++) {
+      villagePaths(sim, env, 30, PATH_WEAR, cellAt, flat);
+      waysYear({ sim, env, lib, cellAt, log: () => {} });
+      for (let k = 0; k < sim.traffic.length; k++) sim.traffic[k] *= 0.85;
+    }
+    expect(sim.way[cellAt(1112, 1000)]).toBeGreaterThanOrEqual(1);
+  });
 });

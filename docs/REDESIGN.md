@@ -1514,6 +1514,22 @@ The stand-in world has no tribes, so this is checked by tests only.
 
 On the stand-in world no realm passed the law in 80 years: its realms are still chiefdoms of clans and tribes, and its peoples barely mix. The control was checked in the browser.
 
+### Roads from the bottom up (agreed with the designer)
+
+Rebuilding how roads come about, layer by layer: the ground, what wears it, trails, how ways are found, built ways, and who uses them.
+
+**Built: step 1, village paths** (`sim/roads.ts` `walkingLinks`, `villagePaths`; `ui/peoples.ts`). Every place walks to its neighbours: settlements (villages, towns, cities) and farm villages alike, within a day's walk (30 km).
+
+- **No redundant paths.** A path doesn't go on past one village to reach the one beyond: A and B get no direct path when some C is nearer to both than they are to each other and going by C is at most 25% longer. The path runs A to C, then C to B.
+- **Spread-out neighbours.** A village with neighbours spread all round it gets a path to each.
+- **The nearest dozen.** Each place is weighed against its nearest 12 within reach (a path past them would have one on the way), so it stays quick with thousands of farm villages.
+- **Wear.** Each path wears the points of the grid it crosses every year: 5 for two places of 150 people, more between bigger places, up to twice that. Where paths run together the wear adds up. Two villages of about 200 wear a trail between them; hamlets of 20 don't, unless their paths run together with others.
+- **The way over the land.** Settlement-to-settlement paths follow the easiest way over the land (round mountains, through passes, fording rivers). Short paths between farm villages run straight.
+- **Replaces** the old straight town-to-joined-village paths.
+- **On the map,** the paths are drawn as thin dashed lines between the places once zoomed in (where the farm villages show).
+
+On the stand-in world over 40 years, trails grew to 168 points of the grid (114 before), with 136 paths among 126 places, and no slowdown.
+
 **Designer's notes: towns on the coast**
 - A dawn city (or any town) stands exactly where it is dropped, right up to the painted coast; it no longer snaps to the nearest of the climate's points (10–20 km apart), which could pull it inland or refuse a drop by the sea. The page gives the simulation the painted land itself for this.
 - For its food, trade, roads and province, a town on the coast whose own climate point is sea uses the nearest land point by it.

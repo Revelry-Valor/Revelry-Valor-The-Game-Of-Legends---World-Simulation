@@ -9,10 +9,11 @@ import { packSim, unpackSim, type PackedSim } from '../sim/pack';
 import { isFood, NEEDS, resInfoOf } from '../sim/economy';
 import { baseWorth } from '../sim/trade';
 import { bestWay, buildCost, knows, WAYS } from '../sim/ways';
-import { addDawnCity, closeLand, addTribe, populateProvince, attractionFor, wantsOf, clanLand, eligibleRaces, log, moveSettlement, moveTribe, newSim, placeStart, raceInfo, removeSettlement, removeTribe, settlementTier, stepDays, techOutlook } from '../sim/sim';
+import { addDawnCity, closeLand, DAY_WALK, addTribe, populateProvince, attractionFor, wantsOf, clanLand, eligibleRaces, log, moveSettlement, moveTribe, newSim, placeStart, raceInfo, removeSettlement, removeTribe, settlementTier, stepDays, techOutlook } from '../sim/sim';
 import { clanKnows, hasArchive, keepers } from '../sim/tech';
 import { ALL_FOOD_TECH, foodTechFrom, provinceFood, provinceLand } from '../sim/food';
 import { farmLayer, villagesOf } from '../sim/rural';
+import { walkingNetwork } from '../sim/roads';
 import { drawsFood, farmShareOf, surplusGoesTo } from '../sim/catchment';
 import { FARM_SHARE, INNER_RING_KM, MARKET, ringOf, tierName, tierOf, TOWN_FIELDS_KM } from '../sim/tiers';
 import { cultureOf, localText, MAX_TRADITIONS } from '../sim/culture';
@@ -1237,6 +1238,24 @@ export function createPeoples(d: PeoplesDeps): Peoples {
             g.strokeRect(sx - 3.5, sy - 3.5, 7, 7);
           }
         }
+        // Walking paths between villages and towns (roads.ts), beneath them, once zoomed in.
+        if (scale >= 1.2) {
+          const net = walkPaths(s, e);
+          g.save();
+          g.setLineDash([4, 3]);
+          g.strokeStyle = 'rgba(120,86,48,0.7)';
+          g.lineWidth = 1.2;
+          g.beginPath();
+          for (const p of net) {
+            const [ax, ay] = at(p.a.x, p.a.y, c);
+            const [bx, by] = at(p.b.x, p.b.y, c);
+            if (Math.max(ax, bx) < -20 || Math.max(ay, by) < -20 || Math.min(ax, bx) > g.canvas.width + 20 || Math.min(ay, by) > g.canvas.height + 20) continue;
+            g.moveTo(ax, ay);
+            g.lineTo(bx, by);
+          }
+          g.stroke();
+          g.restore();
+        }
         // Village sites (rural.ts): small dots once zoomed in enough to tell them apart, named closer in.
         if (scale >= 1.2 && s.sites) {
           const holderColour = (pid: string) => {
@@ -1271,21 +1290,6 @@ export function createPeoples(d: PeoplesDeps): Peoples {
           }
           g.restore();
         }
-        // Joined villages: a faint line to the town they are part of.
-        g.save();
-        g.setLineDash([3, 3]);
-        g.strokeStyle = 'rgba(255,240,200,0.55)';
-        g.lineWidth = 1;
-        for (const st of s.settlements) {
-          if (st.ruined || st.partOf === undefined) continue;
-          const t = s.settlements.find((q) => q.id === st.partOf);
-          if (!t) continue;
-          g.beginPath();
-          g.moveTo(...at(st.x, st.y, c));
-          g.lineTo(...at(t.x, t.y, c));
-          g.stroke();
-        }
-        g.restore();
         // Settlements: a house (a dawn city bigger, ringed in gold: holy); ruins grey and broken.
         for (const st of s.settlements) {
           const [sx, sy] = at(st.x, st.y, c);
@@ -1700,6 +1704,21 @@ export function createPeoples(d: PeoplesDeps): Peoples {
       }
       return out.length ? out : null;
     },
+  };
+  /** The walking paths to draw (worked out again each month, or when settlements or villages change). */
+  let pathsMemo: { key: string; net: { a: { x: number; y: number }; b: { x: number; y: number } }[] } | null = null;
+  const walkPaths = (s: SimState, e: Env) => {
+    const sites = Object.values(s.sites ?? {}).reduce((n, q) => n + q.length, 0);
+    const key = `${Math.floor(s.day / 30)}|${s.settlements.length}|${sites}`;
+    if (pathsMemo?.key !== key) {
+      const km = (ax: number, ay: number, bx: number, by: number) => {
+        let dx = Math.abs(bx - ax);
+        if (e.wrapKm) dx = Math.min(dx, e.wrapKm - dx);
+        return Math.hypot(dx, by - ay);
+      };
+      pathsMemo = { key, net: walkingNetwork(s, DAY_WALK, km) };
+    }
+    return pathsMemo.net;
   };
   let dragging: Tribe | null = null;
   let draggingCity: Settlement | null = null;

@@ -234,3 +234,135 @@ export function straightCells(env: Env, ax: number, ay: number, bx: number, by: 
   }
   return out;
 }
+
+/** A way via another place this much longer than straight there (at most) is "on the way": no path of its own is needed. */
+export const DETOUR = 1.25;
+/** Each place is weighed against its nearest few within reach (a path past them would have one on the way). */
+const NEAREST = 12;
+/** Traffic a year a walking path wears on each point it crosses, for two places of 150 people (more for bigger, up to twice; a trail forms at about 20). */
+export const PATH_WEAR = 5;
+
+/**
+ * Which places get a walking path between them (village paths): each place to those within a
+ * day's walk, but not to one it already reaches by way of another on the way there. A path from
+ * A to B is left out when some C is nearer to both than they are to each other and going by C is
+ * barely longer (DETOUR): the path runs A to C, and C to B. A place with neighbours spread all
+ * round it gets a path to each. Each place is weighed against its nearest NEAREST within reach.
+ * Returns pairs of indices into `pts`.
+ */
+export function walkingLinks(pts: { x: number; y: number }[], range: number, dist: (ax: number, ay: number, bx: number, by: number) => number): [number, number][] {
+  const n = pts.length;
+  // Buckets a day's walk across, so only places near each other are compared.
+  const key = (x: number, y: number) => `${Math.floor(x / range)},${Math.floor(y / range)}`;
+  const buckets = new Map<string, number[]>();
+  pts.forEach((p, i) => {
+    const k = key(p.x, p.y);
+    const b = buckets.get(k);
+    if (b) b.push(i);
+    else buckets.set(k, [i]);
+  });
+  const near: number[][] = pts.map((p, i) => {
+    const bx = Math.floor(p.x / range);
+    const by = Math.floor(p.y / range);
+    const out: [number, number][] = [];
+    for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (const j of buckets.get(`${bx + dx},${by + dy}`) ?? []) {
+      if (j === i) continue;
+      const d = dist(p.x, p.y, pts[j].x, pts[j].y);
+      if (d <= range) out.push([j, d]);
+    }
+    return out.sort((a, b) => a[1] - b[1]).slice(0, NEAREST).map((q) => q[0]);
+  });
+  const d = (i: number, j: number) => dist(pts[i].x, pts[i].y, pts[j].x, pts[j].y);
+  const out: [number, number][] = [];
+  const seen = new Set<number>();
+  for (let i = 0; i < n; i++) {
+    for (const j of near[i]) {
+      const pair = Math.min(i, j) * n + Math.max(i, j);
+      if (seen.has(pair)) continue;
+      seen.add(pair);
+      const ab = d(i, j);
+      let via = false;
+      for (const c of new Set([...near[i], ...near[j]])) {
+        if (c === i || c === j) continue;
+        const ac = d(i, c);
+        if (ac >= ab) continue;
+        const cb = d(c, j);
+        if (cb < ab && ac + cb <= ab * DETOUR) {
+          via = true;
+          break;
+        }
+      }
+      if (!via) out.push([Math.min(i, j), Math.max(i, j)]);
+    }
+  }
+  return out;
+}
+
+/** A place on the walking network: a settlement or a farm village. */
+export interface WalkPlace {
+  key: string;
+  x: number;
+  y: number;
+  pop: number;
+}
+/** A walking path between two places, with the points of the grid it wears. */
+export interface WalkPath {
+  a: WalkPlace;
+  b: WalkPlace;
+  cells: number[];
+}
+
+/** The places on the walking network: settlements (on the surface, standing) and farm villages. */
+export function walkPlaces(sim: SimState): WalkPlace[] {
+  const out: WalkPlace[] = sim.settlements.filter((s) => !s.ruined && !s.layer).map((s) => ({ key: `s${s.id}`, x: s.x, y: s.y, pop: s.pop }));
+  for (const [pid, sites] of Object.entries(sim.sites ?? {})) for (const v of sites) out.push({ key: `v${pid}:${v.id}`, x: v.x, y: v.y, pop: v.pop });
+  return out;
+}
+
+/** The walking network's links (no wear): for drawing. */
+export function walkingNetwork(sim: SimState, range: number, dist: (ax: number, ay: number, bx: number, by: number) => number): { a: WalkPlace; b: WalkPlace }[] {
+  const places = walkPlaces(sim);
+  return walkingLinks(places, range, dist).map(([i, j]) => ({ a: places[i], b: places[j] }));
+}
+
+/** Village paths found, by pair of places (kept while neither moves). */
+const pathCache = new WeakMap<SimState, Map<string, { ax: number; ay: number; bx: number; by: number; cells: number[] }>>();
+
+/**
+ * Village paths (REDESIGN.md, "Roads from the bottom up", step 1): every settlement and farm
+ * village walks to the places within a day's walk of it, by way of any on the way (walkingLinks).
+ * Each path wears the points of the grid it crosses, more between bigger places; where paths run
+ * together the wear adds up, so trails form along the busiest. Longer paths (settlement to
+ * settlement) follow the easiest way over the land; short ones run straight. Returns the paths.
+ */
+export function villagePaths(sim: SimState, env: Env, range: number, wear: number, cellAt: (x: number, y: number) => number, dist: (ax: number, ay: number, bx: number, by: number) => number): WalkPath[] {
+  const places = walkPlaces(sim);
+  let cache = pathCache.get(sim);
+  if (!cache) pathCache.set(sim, (cache = new Map()));
+  const out: WalkPath[] = [];
+  const used = new Set<string>();
+  for (const [i, j] of walkingLinks(places, range, dist)) {
+    const a = places[i];
+    const b = places[j];
+    const key = `${a.key}|${b.key}`;
+    used.add(key);
+    let hit = cache.get(key);
+    if (!hit || hit.ax !== a.x || hit.ay !== a.y || hit.bx !== b.x || hit.by !== b.y) {
+      let cells: number[] = [];
+      if (dist(a.x, a.y, b.x, b.y) > env.step * 1.5) {
+        const ka = cellAt(a.x, a.y);
+        const kb = cellAt(b.x, b.y);
+        cells = (ka >= 0 && kb >= 0 ? findWay(sim, env, ka, kb)?.cells : null) ?? [];
+      }
+      if (!cells.length) cells = straightCells(env, a.x, a.y, b.x, b.y, cellAt);
+      hit = { ax: a.x, ay: a.y, bx: b.x, by: b.y, cells };
+      cache.set(key, hit);
+    }
+    if (!hit.cells.length) continue;
+    const w = wear * Math.min(2, (a.pop + b.pop) / 300);
+    for (const k of hit.cells) sim.traffic[k] += w;
+    out.push({ a, b, cells: hit.cells });
+  }
+  for (const key of [...cache.keys()]) if (!used.has(key)) cache.delete(key);
+  return out;
+}
