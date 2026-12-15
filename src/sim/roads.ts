@@ -1,4 +1,4 @@
-import type { Env } from './env';
+import { landCell, type Env } from './env';
 import type { Route, SimState } from './state';
 import { FORD_SLOW, WAYS } from './ways';
 
@@ -186,7 +186,21 @@ export const walkable = (env: Env, cells: number[]) => cells.every((k) => Number
  * The way a trader takes between two settlements' points (from a to b). On a route still being
  * scouted, the trader tries a way of its own; a better one found becomes the route's way.
  */
-export function traderWay(sim: SimState, env: Env, route: Route | undefined, from: number, to: number): number[] | null {
+export function traderWay(sim: SimState, env: Env, route: Route | undefined, from: number, to: number, fromKey?: string, toKey?: string): number[] | null {
+  // Along the walking network, from place to place (traders keep to the paths and roads).
+  if (fromKey && toKey) {
+    const net = networkWay(sim, env, fromKey, toKey);
+    if (net && net.cells[0] === from && net.cells[net.cells.length - 1] === to) {
+      if (route) {
+        const kept = route.path && walkable(env, route.path) ? (route.path[0] === from ? route.path : [...route.path].reverse()) : null;
+        // A way already settled stays until the network's is clearly better (betterWays).
+        if (kept && (route.scouted ?? 0) >= SCOUT_TRIPS && kept[0] === from && kept[kept.length - 1] === to && wayCost(sim, env, kept) * BETTER <= net.cost) return kept;
+        route.path = net.cells;
+        route.scouted = SCOUT_TRIPS;
+      }
+      return net.cells;
+    }
+  }
   // A route's way is kept in either direction.
   const orient = (cells: number[]) => (cells[0] === from ? cells : [...cells].reverse());
   let known = route?.path && walkable(env, route.path) ? orient(route.path) : null;
@@ -214,7 +228,10 @@ export function betterWays(sim: SimState, env: Env, cellOfSettlement: (id: numbe
     const to = r.path[r.path.length - 1];
     if (cellOfSettlement(r.a) < 0 || cellOfSettlement(r.b) < 0) continue;
     const now = walkable(env, r.path) ? wayCost(sim, env, r.path) : Infinity;
-    const best = findWay(sim, env, from, to);
+    // Along the walking network where both ends are on it, else the easiest way over the land.
+    const onNet = networkWay(sim, env, `s${r.a}`, `s${r.b}`);
+    const netBest = onNet && (onNet.cells[0] === from ? onNet : { ...onNet, cells: [...onNet.cells].reverse() });
+    const best = netBest && netBest.cells[0] === from && netBest.cells[netBest.cells.length - 1] === to ? netBest : findWay(sim, env, from, to);
     if (!best || best.cost >= now * BETTER) continue;
     r.path = best.cells;
     changed.push(r);
@@ -364,5 +381,159 @@ export function villagePaths(sim: SimState, env: Env, range: number, wear: numbe
     out.push({ a, b, cells: hit.cells });
   }
   for (const key of [...cache.keys()]) if (!used.has(key)) cache.delete(key);
+  nets.set(sim, buildNet(places, out, dist));
   return out;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Traders on the network (REDESIGN.md, "Roads from the bottom up", step 2)
+
+/** A day's walk (km): how far apart places are linked by a walking path. */
+export const WALK_KM = 30;
+/** Striking out across country costs this much more than going by the paths (a trader keeps to the paths unless they are much longer). */
+export const OFF_PATH = 1.6;
+/** How far across country a trader will strike out to the next place (km), and to how many of the nearest. */
+const OFF_REACH_KM = 160;
+const OFF_NEAREST = 8;
+/** Ground cost a trader expects across unknown country, per km (before OFF_PATH). */
+const OFF_GROUND = 1.3;
+
+interface NetEdge {
+  to: number;
+  /** The way, from this place to the other (a walking path); null across country until first taken. */
+  cells: number[] | null;
+  /** Across country (no path): its expected cost, until its way is found. */
+  off?: number;
+}
+interface Net {
+  places: WalkPlace[];
+  index: Map<string, number>;
+  adj: NetEdge[][];
+}
+/** The latest walking network, by simulation (rebuilt each year with the village paths). */
+const nets = new WeakMap<SimState, Net>();
+
+function buildNet(places: WalkPlace[], paths: WalkPath[], dist: (ax: number, ay: number, bx: number, by: number) => number): Net {
+  const index = new Map(places.map((p, i) => [p.key, i]));
+  const adj: NetEdge[][] = places.map(() => []);
+  const linked = new Set<number>();
+  for (const p of paths) {
+    const i = index.get(p.a.key)!;
+    const j = index.get(p.b.key)!;
+    adj[i].push({ to: j, cells: p.cells });
+    adj[j].push({ to: i, cells: [...p.cells].reverse() });
+    linked.add(i * places.length + j).add(j * places.length + i);
+  }
+  // Across country, to the nearest places further than a day's walk (where the paths don't reach).
+  const B = OFF_REACH_KM;
+  const buckets = new Map<string, number[]>();
+  places.forEach((p, i) => {
+    const k = `${Math.floor(p.x / B)},${Math.floor(p.y / B)}`;
+    (buckets.get(k) ?? buckets.set(k, []).get(k)!).push(i);
+  });
+  places.forEach((p, i) => {
+    const bx = Math.floor(p.x / B);
+    const by = Math.floor(p.y / B);
+    const near: [number, number][] = [];
+    for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (const j of buckets.get(`${bx + dx},${by + dy}`) ?? []) {
+      if (j === i || linked.has(i * places.length + j)) continue;
+      const d = dist(p.x, p.y, places[j].x, places[j].y);
+      if (d <= B) near.push([j, d]);
+    }
+    near.sort((a, b) => a[1] - b[1]);
+    for (const [j, d] of near.slice(0, OFF_NEAREST)) {
+      if (adj[i].some((e) => e.to === j)) continue;
+      const off = d * OFF_GROUND * OFF_PATH;
+      adj[i].push({ to: j, cells: null, off });
+      adj[j].push({ to: i, cells: null, off });
+    }
+  });
+  return { places, index, adj };
+}
+
+/** The walking network: the latest built with the village paths, or built now (without wearing anything). */
+function netOf(sim: SimState, env: Env): Net {
+  let net = nets.get(sim);
+  if (net) return net;
+  const km = (ax: number, ay: number, bx: number, by: number) => Math.hypot(dxOn(env, bx - ax), by - ay);
+  const places = walkPlaces(sim);
+  const paths: WalkPath[] = walkingLinks(places, WALK_KM, km).map(([i, j]) => {
+    const a = places[i];
+    const b = places[j];
+    const ka = landCell(env, a.x, a.y);
+    const kb = landCell(env, b.x, b.y);
+    const cells = (km(a.x, a.y, b.x, b.y) > env.step * 1.5 && ka >= 0 && kb >= 0 ? findWay(sim, env, ka, kb)?.cells : null) ?? straightCells(env, a.x, a.y, b.x, b.y, (x, y) => landCell(env, x, y));
+    return { a, b, cells };
+  });
+  net = buildNet(places, paths.filter((p) => p.cells.length), km);
+  nets.set(sim, net);
+  return net;
+}
+
+/**
+ * The way a trader takes between two places over the walking network: from place to place along
+ * the village paths (the quicker for trails and roads on them), striking out across country only
+ * where the paths don't reach, which it counts dearer (OFF_PATH), and there taking the easiest
+ * way over the land (worn ways and roads first). Null when the places aren't on the network or
+ * no way joins them.
+ */
+export function networkWay(sim: SimState, env: Env, fromKey: string, toKey: string): WayFound | null {
+  const net = netOf(sim, env);
+  const s = net.index.get(fromKey);
+  const t = net.index.get(toKey);
+  if (s === undefined || t === undefined) return null;
+  if (s === t) return null;
+  const n = net.places.length;
+  const g = new Float64Array(n).fill(Infinity);
+  const came = new Int32Array(n).fill(-1);
+  const via: (NetEdge | null)[] = new Array(n).fill(null);
+  const done = new Uint8Array(n);
+  g[s] = 0;
+  const open = [s];
+  while (open.length) {
+    // The nearest open place (a small heap would do; the network is small).
+    let bi = 0;
+    for (let q = 1; q < open.length; q++) if (g[open[q]] < g[open[bi]]) bi = q;
+    const u = open[bi];
+    open[bi] = open[open.length - 1];
+    open.pop();
+    if (done[u]) continue;
+    done[u] = 1;
+    if (u === t) break;
+    for (const e of net.adj[u]) {
+      if (done[e.to]) continue;
+      const c = e.cells ? (e.off !== undefined ? wayCost(sim, env, e.cells) * OFF_PATH : wayCost(sim, env, e.cells)) : e.off!;
+      if (!Number.isFinite(c)) continue;
+      if (g[u] + c < g[e.to]) {
+        g[e.to] = g[u] + c;
+        came[e.to] = u;
+        via[e.to] = e;
+        open.push(e.to);
+      }
+    }
+  }
+  if (came[t] < 0) return null;
+  const chain: number[] = [];
+  for (let k = t; k !== s; k = came[k]) chain.push(k);
+  chain.push(s);
+  chain.reverse();
+  const cells: number[] = [];
+  for (let q = 1; q < chain.length; q++) {
+    const a = chain[q - 1];
+    const b = chain[q];
+    const e = via[b]!;
+    if (!e.cells) {
+      // Across country, the first time: the easiest way over the land, kept for this leg both ways.
+      const pa = net.places[a];
+      const pb = net.places[b];
+      const found = findWay(sim, env, landCell(env, pa.x, pa.y), landCell(env, pb.x, pb.y));
+      if (!found) return null;
+      e.cells = found.cells;
+      const back = net.adj[b].find((x) => x.to === a && x.off !== undefined);
+      if (back) back.cells = [...found.cells].reverse();
+    }
+    const leg = e.cells;
+    cells.push(...(cells.length && cells[cells.length - 1] === leg[0] ? leg.slice(1) : leg));
+  }
+  return cells.length > 1 ? { cells, cost: wayCost(sim, env, cells) } : null;
 }

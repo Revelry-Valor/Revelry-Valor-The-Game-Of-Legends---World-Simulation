@@ -1530,6 +1530,16 @@ Rebuilding how roads come about, layer by layer: the ground, what wears it, trai
 
 On the stand-in world over 40 years, trails grew to 168 points of the grid (114 before), with 136 paths among 126 places, and no slowdown.
 
+**Built: step 2, traders keep to the paths** (`sim/roads.ts` `networkWay`, `traderWay`, `betterWays`; `sim/trade.ts`). A trader no longer finds a fresh way straight across the land between two towns. It goes from place to place along the walking network (the village paths of step 1).
+
+- **Where the paths don't reach** (no village within a day's walk), it strikes out across country to the nearest places on the far side (up to 160 km, to its 8 nearest). It counts that 1.6 times dearer than going by the paths. So it keeps to the paths unless they are about twice as long as going straight (on easy ground), and across country it takes the easiest way over the land, worn ways and roads first.
+- **Trails and roads count.** Paths with trails or roads on them are quicker, so busy paths draw more traders, and the traffic gathers on the same chains of paths, where trails and then roads form.
+- **Settled once.** A route's way is settled at once (no scouting trips), and once a year it is checked against the network's best way. It changes when that is clearly better (15% quicker), as the network grows.
+- **Rebuilt yearly.** The network is rebuilt each year with the village paths (or built when first needed after loading).
+- **Unchanged:** trains keep to the railway; ships and airships go their own way.
+
+On the stand-in world, where towns are about 39 km apart across wild land with few farm villages between them yet, most trips still go across country and the trails came out about the same (169 points of the grid at year 40, against 168), with no slowdown.
+
 **Designer's notes: towns on the coast**
 - A dawn city (or any town) stands exactly where it is dropped, right up to the painted coast; it no longer snaps to the nearest of the climate's points (10–20 km apart), which could pull it inland or refuse a drop by the sea. The page gives the simulation the painted land itself for this.
 - For its food, trade, roads and province, a town on the coast whose own climate point is sea uses the nearest land point by it.

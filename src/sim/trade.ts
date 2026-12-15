@@ -338,7 +338,7 @@ export function tradeMonth(c: TradeContext): void {
     if (!cv.ship && !cv.air) {
       const [x, y] = a.id < best.b.id ? [a.id, best.b.id] : [best.b.id, a.id];
       // A train keeps to the railway.
-      const way = best.train ? pathBetween(c, a, best.b) : traderWay(sim, env, sim.routes.find((r) => r.a === x && r.b === y), landCell(env, a.x, a.y), landCell(env, best.b.x, best.b.y));
+      const way = best.train ? pathBetween(c, a, best.b) : traderWay(sim, env, sim.routes.find((r) => r.a === x && r.b === y), landCell(env, a.x, a.y), landCell(env, best.b.x, best.b.y), `s${a.id}`, `s${best.b.id}`);
       if (way && way.length > 1) {
         cv.path = way;
         cv.at = 0;

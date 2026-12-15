@@ -5,7 +5,7 @@ import type { Library } from '../src/core/library';
 import { brushDefaults, type BrushId, type Stroke, type Surface } from '../src/core/paint';
 import { defaultSettings } from '../src/core/settings';
 import { buildEnv, type Env } from '../src/sim/env';
-import { betterWays, findWay, groundCost, SCOUT_TRIPS, PATH_WEAR, traderWay, villagePaths, walkingLinks, wayCost } from '../src/sim/roads';
+import { betterWays, findWay, groundCost, SCOUT_TRIPS, networkWay, PATH_WEAR, traderWay, villagePaths, walkingLinks, wayCost } from '../src/sim/roads';
 import { addDawnCity, newSim, stepDays } from '../src/sim/sim';
 import { newEconomy } from '../src/sim/economy';
 import type { Route } from '../src/sim/state';
@@ -182,5 +182,49 @@ describe('village paths (roads from the bottom up, step 1)', () => {
       for (let k = 0; k < sim.traffic.length; k++) sim.traffic[k] *= 0.85;
     }
     expect(sim.way[cellAt(1112, 1000)]).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe('traders on the walking network (roads from the bottom up, step 2)', () => {
+  const flat = (ax: number, ay: number, bx: number, by: number) => Math.hypot(bx - ax, by - ay);
+  /** Two cities 140 km apart, and a chain of villages (a day's walk apart at most) bowing out between them by `bow` km. */
+  const world = (bow: number) => {
+    const sim = newSim(env, 7);
+    const a = addDawnCity(sim, env, lib, lib.species.find((s) => s.name === 'Human')!.races[0].id, 1000, 1000, 300)!;
+    const b = { ...a, id: sim.nextId++, kind: 'village' as const, x: 1140, y: 1000, pop: 300, partOf: undefined };
+    sim.settlements.push(b);
+    const chain = [];
+    for (let i = 1; i < 40; i++) {
+      const t = i / 40;
+      chain.push({ id: i, name: `V${i}`, x: 1000 + 140 * t, y: 1000 - bow * Math.sin(Math.PI * t), pop: 150, founded: 0, culture: '' });
+    }
+    sim.sites = { 1: chain };
+    villagePaths(sim, env, 30, PATH_WEAR, cellAt, flat);
+    return { sim, a, b, chain };
+  };
+  it('goes from village to village along the paths when they are not much longer than straight across', () => {
+    const { sim, a, b, chain } = world(40);
+    const way = networkWay(sim, env, `s${a.id}`, `s${b.id}`)!;
+    expect(way).not.toBeNull();
+    expect(way.cells[0]).toBe(cellAt(a.x, a.y));
+    expect(way.cells[way.cells.length - 1]).toBe(cellAt(b.x, b.y));
+    // It passes by the villages on the way.
+    const near = chain.filter((v) => way.cells.some((k) => Math.hypot(xOf(k) - v.x, yOf(k) - v.y) < env.step * 1.2));
+    expect(near.length).toBeGreaterThan(chain.length * 0.8);
+    expect(Math.max(...way.cells.map((k) => Math.abs(yOf(k) - 1000)))).toBeGreaterThan(30);
+    // A trader's way between the two is that way, and settled.
+    const route: Route = { a: a.id, b: b.id, trips: 0, worth: 0, last: 0 };
+    const t = traderWay(sim, env, route, cellAt(a.x, a.y), cellAt(b.x, b.y), `s${a.id}`, `s${b.id}`)!;
+    expect(route.path).toEqual(t);
+    expect(t[0]).toBe(cellAt(a.x, a.y));
+    expect(Math.max(...t.map((k) => Math.abs(yOf(k) - 1000)))).toBeGreaterThan(30);
+    expect(route.scouted).toBe(SCOUT_TRIPS);
+  });
+  it('strikes out across country when the paths would take it far out of its way', () => {
+    const { sim, a, b, chain } = world(250);
+    const way = networkWay(sim, env, `s${a.id}`, `s${b.id}`)!;
+    expect(way).not.toBeNull();
+    expect(way.cells).not.toContain(cellAt(chain[20].x, chain[20].y));
+    expect(Math.max(...way.cells.map((k) => Math.abs(yOf(k) - 1000)))).toBeLessThan(60);
   });
 });
