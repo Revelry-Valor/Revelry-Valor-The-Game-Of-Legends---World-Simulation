@@ -27,15 +27,15 @@ export { ALT, COLD, DRY, HEAT, levelNeeded, limitAt, WET, type Tolerances } from
  */
 
 /**
- * Hardship past a race's comfort, from a place's climate factor (1 comfortable; about 0.6 at its
- * survivable limits; toward 0 far past them), measured against the race's own rates: births fall
- * (to three quarters at worst) and deaths rise (by a fifth at worst). At the survivable limits a
- * well-fed people grows about half as fast as at home; far past them (the sliders' red) a
- * well-fed people barely holds its numbers and any hunger shrinks it: hard, never impossible.
+ * Life away from a race's home climate (REDESIGN.md, "Races, sub-races and the god's hand",
+ * step 2): any race can live anywhere with food and water; the habitat sliders only mark its home
+ * climate. Away from it life is a little harder (climate factor 1 at home, toward 0 far from it):
+ * births fall by at most a tenth and deaths rise by at most a tenth, so a well-fed people still
+ * grows anywhere. Over generations a people living away from home becomes that country's sub-race.
  */
-export const hardBirths = (climate: number) => 0.75 + 0.25 * Math.max(0, Math.min(1, climate));
+export const hardBirths = (climate: number) => 0.9 + 0.1 * Math.max(0, Math.min(1, climate));
 /** Extra deaths, as a share of the race's usual deaths. */
-export const hardDeaths = (climate: number) => 0.2 * (1 - Math.max(0, Math.min(1, climate)));
+export const hardDeaths = (climate: number) => 0.1 * (1 - Math.max(0, Math.min(1, climate)));
 
 /** A short walk (km): people live no further than this from fresh water (wet country aside). */
 export const SHORT_WALK_KM = 10;

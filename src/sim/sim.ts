@@ -1,7 +1,7 @@
 import { COVER_BRUSHES } from '../core/paint';
 import { fromTolerances, RANGE_KEYS, widen, type Ranges, type Tolerances, type TolKey } from '../core/habitat';
 import { marchDay } from './march';
-import { pctFactor, statsWithTraits, traitEffectOf, traitIdsOf } from './traitfx';
+import { activeTraitIds, pctFactor, statsWithTraits, traitEffectOf } from './traitfx';
 import { raceMissing, SIZE_FOOD, type Library, type Profile, type Race, type Species } from '../core/library';
 import { hordesDay, monstersMonth } from './monsters';
 import { holdLayersYear } from './layerprovs';
@@ -127,7 +127,7 @@ export function raceInfo(lib: Library, raceId: string, cultureId = '', cultures:
     const L = (race.lifespan ?? 70) * pctFactor(fx('Lifespan (%)'));
     const A = race.fightingAge ?? 16;
     const p = species.profile;
-    const traits = traitIdsOf(species, race);
+    const traits = activeTraitIds(species, race);
     const C = childrenPerFamily(p, race.size, race.lifespan ?? 70);
     const culture = cultures.find((c) => c.id === cultureId) ?? lib.cultures.find((c) => c.id === cultureId);
     const martial = culture?.martial ? MARTIAL_SHARE[culture.martial] ?? 0.5 : 0.5;

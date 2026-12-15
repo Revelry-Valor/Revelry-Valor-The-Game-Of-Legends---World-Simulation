@@ -26,17 +26,18 @@ const culture = (id: string): LiveCulture => ({ id, name: id, source: '', specie
 const coldest = () => [...env.land.keys()].filter((k) => env.land[k]).sort((a, b) => Math.min(env.temp[0][a], env.temp[1][a]) - Math.min(env.temp[0][b], env.temp[1][b]))[0];
 
 describe('hard country and adapting to it (step 3)', () => {
-  it('makes life harder past a race’s tolerance: fewer births, more deaths, the harsher the more', () => {
+  it('makes life a little harder away from a race’s home climate: fewer births, more deaths, but a fed people still grows', () => {
     expect(hardBirths(1)).toBe(1);
     expect(hardDeaths(1)).toBe(0);
     expect(hardBirths(0.3)).toBeLessThan(hardBirths(0.7));
     expect(hardDeaths(0.3)).toBeGreaterThan(hardDeaths(0.7));
-    // A well-fed people (births about 1.5 times deaths) grows about half as fast at its survivable
-    // limits (climate about 0.6), and far past them barely holds its numbers: never dies out for it.
+    // At most a tenth fewer births and a tenth more deaths: a well-fed people (births about 1.5
+    // times deaths) still grows anywhere, if more slowly far from home.
+    expect(hardBirths(0)).toBeCloseTo(0.9);
+    expect(hardDeaths(0)).toBeCloseTo(0.1);
     const net = (c: number) => 1.5 * hardBirths(c) - (1 + hardDeaths(c));
-    expect(net(0.6) / net(1)).toBeGreaterThan(0.35);
-    expect(net(0.6) / net(1)).toBeLessThan(0.75);
-    expect(Math.abs(net(0))).toBeLessThan(0.1);
+    expect(net(0)).toBeGreaterThan(0);
+    expect(net(0)).toBeLessThan(net(1));
     // Families in the wild grow more slowly where the climate is hard on them.
     const k = Math.round((1000 - env.y0) / env.step) * env.w + Math.round((1500 - env.x0) / env.step);
     const run = (hard: number) => {
@@ -47,7 +48,7 @@ describe('hard country and adapting to it (step 3)', () => {
       for (let m = 0; m < 60; m++) densityMonth({ sim, env, left: new Float32Array(env.n).fill(5000), race: () => r });
       return sim.density.r.reduce((a, b) => a + b, 0);
     };
-    expect(run(0.3)).toBeLessThan(run(1) * 0.95);
+    expect(run(0.3)).toBeLessThan(run(1));
   });
 
   it('lets a culture living past its tolerance adapt over the generations, adaptable peoples faster, up to a limit', () => {

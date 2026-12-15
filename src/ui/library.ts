@@ -139,9 +139,11 @@ function traitHelp(t: Trait): string {
     lines.push(`• ${e.target} ${amount(e.target, e.amount)}: ${what ?? (statText || 'kept for later: the simulation doesn’t use this yet')}.`);
   }
   if (!t.effects.length && !TRAIT_HELP[t.id]) lines.push('No effects set.');
+  if (!TRAITS_ACT) lines.push('For now traits are flavour: they describe a race, and the simulation gives them no effect.');
   return lines.join('\n');
 }
 import type { App } from './main';
+import { TRAITS_ACT } from '../sim/traitfx';
 
 /**
  * The Library: the creators for the data the simulation reads (REDESIGN.md 8.2–8.3): peoples

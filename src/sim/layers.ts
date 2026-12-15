@@ -1,3 +1,4 @@
+import { TRAITS_ACT } from './traitfx';
 import { giantTrees, giantVines, treeCities } from '../core/canopy';
 import type { Climate } from '../core/climate';
 import type { Library, Species, Race } from '../core/library';
@@ -159,7 +160,7 @@ export interface LayerWays {
 export function layerWays(lib: Library, species: Species, race: Race): LayerWays {
   const ids = new Set([...species.traits.filter((t) => !race.removeTraits.includes(t)), ...race.addTraits]);
   const fx = new Set<string>();
-  for (const id of ids) for (const e of lib.traits.find((t) => t.id === id)?.effects ?? []) if (e.amount > 0) fx.add(e.target);
+  if (TRAITS_ACT) for (const id of ids) for (const e of lib.traits.find((t) => t.id === id)?.effects ?? []) if (e.amount > 0) fx.add(e.target);
   const p = species.profile;
   const prefers = (l: string) => (race.living?.layers?.length ? race.living.layers : p.layers ?? []).includes(l);
   const moves = (m: string) => (p.movement ?? []).includes(m);

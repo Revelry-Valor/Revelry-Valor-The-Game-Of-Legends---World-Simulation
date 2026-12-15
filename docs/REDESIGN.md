@@ -1562,6 +1562,25 @@ On the stand-in world, where towns are about 39 km apart across wild land with f
 - **Notable individuals** travel with those groups: rulers, heroes, guild masters, spies and others. For example, a spy has to make their way to another nation, travelling from city to city to get where they're needed.
 - **Existing systems all come back** (technology and eras, culture, religion, the market, wars and diplomacy), with changes made to each as we go.
 
+
+### Races, sub-races and the god's hand (agreed with the designer)
+
+**The purpose (the designer).** The simulation is mainly lore for writing and tabletop campaigns: a living world that does the heavy work of building a complex world, which the author directly controls and steers. Users have far more direct control than first planned. Every part of the world keeps state the author can see and edit, a simple automatic rule that moves it on, and the author's controls: set it, lock it, steer it. Systems are being reworked toward that, starting with races, population and culture.
+
+- **Traits are flavour.** They describe a race, with no benefits or drawbacks in the simulation for now.
+- **Anywhere with food and water.** Any race can live wherever there is food and water (its water need still holds). Its habitat sliders only mark its home climate; away from home life is a little harder at first.
+- **Sub-races from climate and altitude.** A group of a race that holds another climate zone (any of the 14) or altitude band for about five generations, fairly cut off from its race's main body, becomes that country's sub-race: a new race in the Library, of the same species. A group in contact with a big body of its kin keeps mixing with it and stays as it is; a unified race doesn't change.
+- **Blending back.** Where sub-races of one species meet and mix for generations, they blend back into their common race (Highland Humans and Lowland Humans make Humans). Different species never blend.
+- **Placing peoples.** The author can pick an existing race (sub-races included) to place, or let the brush choose. In each province it uses the race's sub-race for that country if there is one, and makes a new one when there isn't.
+
+Steps:
+1. Traits as flavour.
+2. Anywhere with food and water; life away from home only a little harder.
+3. Sub-races forming in new country (cut off, about five generations).
+4. Sub-races blending back where they mix.
+5. The brush choosing or making sub-races.
+
+**Built: steps 1 and 2** (`sim/traitfx.ts` `TRAITS_ACT`, `sim/attraction.ts`, `sim/sim.ts`, `sim/layers.ts`, `sim/culture.ts`, `ui/library.ts`). Trait effects are off (`TRAITS_ACT` false): no stat bonuses, no changes to lifespan, births, food, tolerances or habitat ranges, and no abilities from traits (crossing mountains, breathing water, herding, mana-sensitivity, layers). Being adaptable now comes from the race's own option only. The Library still shows and edits traits, and a trait's card says they are flavour for now. Away from a race's home climate, births fall by at most a tenth and deaths rise by at most a tenth (`hardBirths`, `hardDeaths`), so a well-fed people grows anywhere. Climate never closed land before this (step 1 of the red), and water still does (with pioneers and water skins). The stand-in world over 40 years came out much as before.
 ### 8.2 Species, races and the creator
 - **Species** set the biological base: the environments they live best in, and fixed traits.
 - **Races** are the individual peoples within a species, each a variation on the species, with its own preferences and traits.

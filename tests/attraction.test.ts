@@ -93,21 +93,23 @@ describe('where peoples live: requirements and attraction', () => {
     expect(traders.score).toBeGreaterThan(usual.score);
   });
 
-  it('takes a race’s own options over its species’, with its traits’ effects', () => {
+  it('takes a race’s own options over its species’; its traits are flavour (no effect)', () => {
     const lib = defaultLibrary();
     const elf = lib.species.find((q) => q.name === 'Elf')!;
     const winter = elf.races.find((r) => r.name === 'Winter Elves')!;
     const plain = elf.races.find((r) => r.name === 'Elf')!;
     expect(wantsOf(env, raceInfo(lib, winter.id)!).tolerances.cold).toBe(5);
     expect(wantsOf(env, raceInfo(lib, plain.id)!).tolerances.cold).toBe(3);
-    // A trait with an effect on a tolerance (Cold-adapted: cold +2, heat −1).
+    // A trait with an effect on a tolerance (Cold-adapted) changes nothing: traits are flavour.
     plain.addTraits.push('cold-adapted');
     const t = wantsOf(env, raceInfo(lib, plain.id)!).tolerances;
-    expect([t.cold, t.heat]).toEqual([5, 2]);
-    // Water need and adaptable from the race's options; Humans adaptable by their trait.
+    expect([t.cold, t.heat]).toEqual([3, 3]);
+    // Water need and adaptable from the race's options (not from traits).
     winter.living.water = 'Low';
     expect(wantsOf(env, raceInfo(lib, winter.id)!).water).toBe('Low');
     const human = lib.species.find((q) => q.name === 'Human')!.races[0];
+    expect(raceInfo(lib, human.id)!.adaptable).toBe(false);
+    human.living.adaptable = 'Yes';
     expect(raceInfo(lib, human.id)!.adaptable).toBe(true);
     expect(raceInfo(lib, winter.id)!.adaptable).toBe(false);
     expect(attractionFor(env, lib, winter.id)).not.toBeNull();

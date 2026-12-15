@@ -9,7 +9,7 @@ import { attraction } from '../src/sim/attraction';
 import { buildEnv, type Env } from '../src/sim/env';
 import { layerWays } from '../src/sim/layers';
 import { childrenPerFamily, raceInfo, wantsOf } from '../src/sim/sim';
-import { pctFactor, statsWithTraits, traitEffectOf } from '../src/sim/traitfx';
+import { pctFactor, statsWithTraits, traitEffectOf, TRAITS_ACT } from '../src/sim/traitfx';
 
 const settings = defaultSettings({ widthKm: 3000, heightKm: 2000, northLatitude: 60, seed: 12 });
 const surface: Surface = { strokes: [], nextId: 1 };
@@ -80,7 +80,7 @@ describe('habitat ranges (the Library’s four-dot sliders)', () => {
     expect(sp2.profile.ranges.temp).toEqual(human.temp);
   });
 
-  it('uses a race’s drawn ranges (else its species’), widened by its traits; draws it to places it is comfortable in', () => {
+  it('uses a race’s drawn ranges (else its species’); draws it to places it is comfortable in', () => {
     const lib = defaultLibrary();
     const sp = lib.species.find((q) => q.name === 'Human')!;
     const race = sp.races.find((r) => r.name === 'Human')!;
@@ -94,11 +94,12 @@ describe('habitat ranges (the Library’s four-dot sliders)', () => {
     expect(w.ranges!.temp).toEqual(human.temp);
     // Rain not drawn: from the tolerances, as before.
     expect(w.ranges!.rain).toEqual(fromTolerances(before.tolerances).rain);
-    // Cold-adapted (cold +2, heat −1): the cold limits move two steps out, the hot ones one in.
+    // Traits are flavour: Cold-adapted moves no limit.
     race.addTraits.push('cold-adapted');
     const c = wantsOf(env, raceInfo(lib, race.id)!).ranges!.temp;
-    expect(widen({ ...w.ranges! }, { cold: 2, heat: -1 }).temp).toEqual(c);
-    expect(c.min).toBeLessThan(human.temp.min);
+    expect(c).toEqual(w.ranges!.temp);
+    // (widen still moves a range, for a culture's adaptation.)
+    expect(widen({ ...w.ranges! }, { cold: 2, heat: -1 }).temp.min).toBeLessThan(human.temp.min);
     // A comfortable place draws it more than an uncomfortable one, other things alike.
     const k = [...env.land.keys()].find((q) => env.land[q])!;
     const cosy = attraction(env, { ...w, water: 'None', passable: () => true, ranges: { ...w.ranges!, temp: { min: -60, lo: -60, hi: 60, max: 60 }, rain: { min: 0, lo: 0, hi: 8, max: 8 }, alt: { min: 0, lo: 0, hi: 8, max: 8 } } }, k);
@@ -186,40 +187,17 @@ describe('a race’s food needs (step 6)', () => {
 });
 
 describe('trait effects at work (traitfx.ts)', () => {
-  it('adds stat bonuses and turns percentages and yes-effects into what the race does', () => {
+  it('gives traits no effect for now (flavour): stats, lifespan, births, food and abilities are the race’s own', () => {
+    expect(TRAITS_ACT).toBe(false);
     const lib = defaultLibrary();
     const sp = lib.species.find((q) => q.name === 'Human')!;
     const race = sp.races.find((r) => r.name === 'Human')!;
     const base = raceInfo(lib, race.id)!;
-    // Hardy: Constitution +3, Stamina +2: a little mightier.
-    race.addTraits.push('hardy');
-    const hardy = raceInfo(lib, race.id)!;
-    expect(hardy.might).toBeGreaterThan(base.might);
-    // Long-lived: Lifespan +100%: half the deaths a year, its births spread over the longer life.
-    race.addTraits = ['long-lived'];
-    const old = raceInfo(lib, race.id)!;
-    expect(old.deaths).toBeCloseTo(base.deaths / 2, 6);
-    expect(old.births).toBeCloseTo(base.births / 2, 6);
-    // Fertile: Offspring +40%.
-    race.addTraits = ['fertile'];
-    expect(raceInfo(lib, race.id)!.births).toBeCloseTo(base.births * 1.4, 6);
-    // Amphibious: Breathes water: crosses water, fishes half as well again.
-    race.addTraits = ['amphibious'];
-    const amph = raceInfo(lib, race.id)!;
-    expect(amph.swims).toBe(true);
-    expect(amph.fishFx).toBe(1.5);
-    // Herd-keeper herds better; Mountain-born crosses high mountains.
-    race.addTraits = ['herd-keeper', 'mountain-born'];
-    const hk = raceInfo(lib, race.id)!;
-    expect(hk.herdFx).toBe(1.3);
-    expect(hk.mountains).toBe(true);
-    // A trait of one's own: Food needs +50%, Learning speed +25%.
-    lib.traits.push({ id: 'big-eater', name: 'Big eater', description: '', for: ['sentient'], effects: [{ target: 'Food needs (%)', amount: 50 }, { target: 'Intelligence', amount: 4 }] });
-    race.addTraits = ['big-eater'];
-    const big = raceInfo(lib, race.id)!;
-    expect(big.need).toBeCloseTo(base.need * 1.5, 6);
-    expect(statsWithTraits(lib, sp, race).intelligence).toBe((race.stats.intelligence ?? 10) + 4);
-    expect(traitEffectOf(lib, sp, race, 'Food needs (%)')).toBe(50);
+    race.addTraits.push('hardy', 'long-lived', 'fertile', 'amphibious', 'herd-keeper', 'mountain-born');
+    const t = raceInfo(lib, race.id)!;
+    expect([t.might, t.deaths, t.births, t.swims, t.fishFx, t.herdFx, t.mountains, t.need]).toEqual([base.might, base.deaths, base.births, base.swims, base.fishFx, base.herdFx, base.mountains, base.need]);
+    expect(statsWithTraits(lib, sp, race)).toEqual(race.stats);
+    expect(traitEffectOf(lib, sp, race, 'Lifespan (%)')).toBe(0);
     expect(pctFactor(25)).toBe(1.25);
     expect(pctFactor(-500)).toBe(0.1);
   });

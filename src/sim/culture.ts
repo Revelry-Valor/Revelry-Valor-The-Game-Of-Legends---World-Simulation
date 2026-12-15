@@ -4,7 +4,7 @@ import type { Env } from './env';
 import type { LiveCulture, Settlement, SimState, Tribe } from './state';
 import { clanKnows, knows } from './tech';
 import { acceptance } from './cultureChange';
-import { statsWithTraits, traitEffectOf } from './traitfx';
+import { statsWithTraits, traitEffectOf, TRAITS_ACT } from './traitfx';
 
 /**
  * Living cultures (REDESIGN.md 8.4e, Phase 8 step 2).
@@ -59,7 +59,7 @@ function folkCulture(sim: SimState, lib: Library, env: Env, species: Species, ra
   const place = k >= 0 ? placeOf(env, k) : null;
   const harsh = place ? place.desert || place.cold : false;
   const iq = statsWithTraits(lib, species, race).intelligence ?? 10;
-  const mana = species.traits.includes('mana-sensitive') || race.addTraits.includes('mana-sensitive') || traitEffectOf(lib, species, race, 'Mana sensitivity') > 0;
+  const mana = (TRAITS_ACT && (species.traits.includes('mana-sensitive') || race.addTraits.includes('mana-sensitive'))) || traitEffectOf(lib, species, race, 'Mana sensitivity') > 0;
   // A seafaring race (by its traits) is at home on the sea wherever its people begin.
   const seafarers = traitEffectOf(lib, species, race, 'Seafaring') > 0;
   // Ethos: born of how and where it lives.
