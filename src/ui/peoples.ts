@@ -429,6 +429,9 @@ export function createPeoples(d: PeoplesDeps): Peoples {
   const afterStep = () => {
     if (!sim) return;
     landDirty = beastDirty = true;
+    // A sub-race made (subraces.ts) lives in the world's own library: give the world one to keep it.
+    const w = d.world();
+    if (!w.library && lib().species.some((sp) => sp.races.some((r) => r.origin))) w.library = lib();
     if (selected !== null && !sim.tribes.some((t) => t.id === selected) && !sim.settlements.some((q) => q.id === selected)) selected = null;
     const season = northernSummer(sim.day) ? 1 : -1;
     if (follow && season !== lastSeason && !(playing && speed >= 360)) d.setSeason(season);

@@ -179,6 +179,8 @@ export interface Race {
   climates: number[];
   /** Where it lives (REDESIGN.md, "Where peoples live"): its requirements and what draws it. */
   living: RaceLiving;
+  /** A sub-race the world made (subraces.ts): the race it grew from, the country it grew up in (climate zone, altitude band), and the year. */
+  origin?: { parent: string; zone: number; band: number; year: number };
 }
 
 /** How much fresh water a people needs: High (right by it), Normal (a short walk), Low (a long walk; light rain will do), None (it doesn't drink). */
@@ -611,7 +613,7 @@ export function readLibrary(raw: unknown): Library {
         temperament: str(x.temperament),
         building: strs(x.building),
         troops: str(x.troops),
-        races: arr(x.races, (r) => (hasId(r) ? { id: r.id as string, name: str(r.name), size: sizeOf(r.size), stats: readStats(r.stats), fightingAge: num(r.fightingAge), lifespan: num(r.lifespan), food: num(r.food), affinity: str(r.affinity), affinity2: str(r.affinity2), specialty: str(r.specialty), notes: str(r.notes), addTraits: strs(r.addTraits), removeTraits: strs(r.removeTraits), lifestyle: str(r.lifestyle), climates: nums(r.climates), living: readLiving(r.living) } : null)),
+        races: arr(x.races, (r) => (hasId(r) ? { id: r.id as string, name: str(r.name), size: sizeOf(r.size), stats: readStats(r.stats), fightingAge: num(r.fightingAge), lifespan: num(r.lifespan), food: num(r.food), affinity: str(r.affinity), affinity2: str(r.affinity2), specialty: str(r.specialty), notes: str(r.notes), addTraits: strs(r.addTraits), removeTraits: strs(r.removeTraits), lifestyle: str(r.lifestyle), climates: nums(r.climates), living: readLiving(r.living), ...(r.origin && typeof r.origin === 'object' && typeof (r.origin as Record<string, unknown>).parent === 'string' ? { origin: { parent: (r.origin as Record<string, unknown>).parent as string, zone: Number((r.origin as Record<string, unknown>).zone) || 0, band: Number((r.origin as Record<string, unknown>).band) || 0, year: Number((r.origin as Record<string, unknown>).year) || 0 } } : {}) } : null)),
       };
     }),
     beasts: arr(o.beasts, (x) => (hasId(x) ? { id: x.id as string, name: str(x.name), kind: str(x.kind), size: sizeOf(x.size), stats: readStats(x.stats), lifespan: num(x.lifespan), traits: strs(x.traits), notes: str(x.notes), profile: readProfile(x.profile), uses: strs(x.uses), resources: strs(x.resources), herding: str(x.herding), hunting: num(x.hunting), domestication: num(x.domestication) } : null)),

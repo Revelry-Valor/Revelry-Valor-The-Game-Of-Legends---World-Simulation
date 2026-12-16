@@ -1581,6 +1581,20 @@ Steps:
 5. The brush choosing or making sub-races.
 
 **Built: steps 1 and 2** (`sim/traitfx.ts` `TRAITS_ACT`, `sim/attraction.ts`, `sim/sim.ts`, `sim/layers.ts`, `sim/culture.ts`, `ui/library.ts`). Trait effects are off (`TRAITS_ACT` false): no stat bonuses, no changes to lifespan, births, food, tolerances or habitat ranges, and no abilities from traits (crossing mountains, breathing water, herding, mana-sensitivity, layers). Being adaptable now comes from the race's own option only. The Library still shows and edits traits, and a trait's card says they are flavour for now. Away from a race's home climate, births fall by at most a tenth and deaths rise by at most a tenth (`hardBirths`, `hardDeaths`), so a well-fed people grows anywhere. Climate never closed land before this (step 1 of the red), and water still does (with pioneers and water skins). The stand-in world over 40 years came out much as before.
+
+**Built: step 3, sub-races forming** (`sim/subraces.ts`; `core/library.ts` `Race.origin`; `sim/sim.ts`; `ui/peoples.ts`, `ui/worldview.ts`).
+
+- **Kinds of country.** Each province is a kind of country: its most common climate zone (the 14 of the climate) and altitude band (lowland; highland, from foothills and highlands; mountain, from high mountains and peaks).
+- **Home countries.** A Library race's home country is where most of its people live when the simulation first sees them (`SimState.raceHome`). A sub-race's home is the country it grew up in.
+- **Counting the years.** Each year, a race's groups living in another kind of country than home (runs of neighbouring provinces of one kind, at least 10 of its people each) count the years, province by province.
+- **Contact.** Contact is judged province by province. A province bordering its race's people in other country stays in daily contact and keeps its race: the meeting zone, where step 4 will blend them. Provinces further in live apart and count.
+- **Growing apart.** When the provinces living apart hold at least 200 of its people, and have lived there about five generations on average (weighted by their people; a generation is 35% of the race's lifespan, at least 15 years: about 123 years for Humans), they grow apart.
+- **What they become.** An ancestor whose home that country is, else a sub-race the race already has there, else a new one. A new sub-race is made in the world's Library, as a race of the same species: a copy of its parent with its own id, a name from its country ("Highland Human", "Rainforest Elf"; the author can rename it), a note of where and when it grew apart, its origin (parent, zone, band, year), and habitat sliders centred on that country.
+- **Converting.** Its families in the wild, the wild folk's make-up, and the towns and tribes in those provinces become the sub-race, and the event is logged.
+- **Kin.** A realm's land law never keeps out its own species' sub-races.
+- **Keeping it.** A world using the shared library is given its own copy when its first sub-race forms, so the sub-race is saved with the world.
+
+On the stand-in world (a continuous spread of Humans and Elves), groups started counting about year 45. The first sub-race, Rainforest Elf, formed between years 180 and 190, with about 6,700 people in the wild and 16 towns.
 ### 8.2 Species, races and the creator
 - **Species** set the biological base: the environments they live best in, and fixed traits.
 - **Races** are the individual peoples within a species, each a variation on the species, with its own preferences and traits.

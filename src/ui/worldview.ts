@@ -16,6 +16,7 @@ import { degreeChoice, sizeMeter, worldLocator } from './worldsize';
 import { climateReport } from './report';
 import { createPeoples, type Peoples } from './peoples';
 import { loadSharedLibrary } from '../core/libstore';
+import type { Library } from '../core/library';
 import { createInfoPanel, createResourcePanel } from './info';
 import { regionAt, waterAt } from '../core/finegeo';
 import { createProvinces, type ProvinceDisplay, type Provinces } from './provinces';
@@ -955,9 +956,11 @@ export function showWorld(app: App, start: World): () => void {
     );
   };
   // The Peoples tab: the first peoples, placed and run on (Phase 6).
+  let sharedLib: Library | null = null;
   peoples = createPeoples({
     world: () => world,
-    library: () => world.library ?? loadSharedLibrary(app.store),
+    // The shared library, read once (the same one throughout, so a sub-race the simulation makes stays in it until the world keeps its own).
+    library: () => world.library ?? (sharedLib ??= loadSharedLibrary(app.store)),
     climate: () => climate.climate,
     surface: () => world.surface,
     redraw: () => map.redraw(),

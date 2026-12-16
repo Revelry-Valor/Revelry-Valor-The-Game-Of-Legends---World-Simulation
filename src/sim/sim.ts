@@ -11,6 +11,7 @@ import { riftPull, riftsYear, riftSpringNear } from './rifts';
 import { manaYear } from './mana';
 import { holdYear, type Presence } from './holding';
 import { PATH_WEAR, villagePaths } from './roads';
+import { subracesYear } from './subraces';
 import { bindProvinces, claimNear, heldArea, holderOf, provAt, provinceSpan, provincesNear, setHolder, tidyProvinces, transferAll, useProvinces } from './land';
 import { landCell, PLANT_K, type Env } from './env';
 import { attraction, hardBirths, hardDeaths, type Wants } from './attraction';
@@ -1311,9 +1312,10 @@ function monthly(sim: SimState, env: Env, lib: Library, info: Info): void {
   addFarmFood(sim, left);
   const crowded: { race: string; p: number; surplus: number }[] = [];
   const clanById = new Map(sim.clans.map((q) => [q.id, q]));
+  const speciesOfRace = new Map(lib.species.flatMap((sp) => sp.races.map((r) => [r.id, sp.id] as [string, string])));
   const closed = (race: string, p: number) => {
     const holder = clanById.get(holderOf(sim, p));
-    return !!holder && holder.race !== race && !!holder.realm?.closedTo?.some((q) => q.race === race);
+    return !!holder && holder.race !== race && holder.species !== speciesOfRace.get(race) && !!holder.realm?.closedTo?.some((q) => q.race === race);
   };
   densityMonth({ sim, env, left, race: (id) => densityRace(sim, env, lib, info, id), boost, crowded: (race, p, surplus) => crowded.push({ race, p, surplus }), closed });
   breakOffTribes(sim, env, lib, crowded);
@@ -1789,6 +1791,8 @@ function popsYear(sim: SimState, env: Env, lib: Library, info: Info): void {
   });
   pioneersYear(sim, env, lib, info);
   landLawsYear(sim, env, lib);
+  // Groups living apart in other country grow into its sub-races (subraces.ts).
+  subracesYear(sim, env, lib, (text, x, y) => log(sim, text, x, y));
 }
 
 /** Months a province must stay crowded (more people than it feeds, nowhere emptier to go) before a tribe breaks off; how few and how many go. */
@@ -1881,6 +1885,8 @@ export function landLawsYear(sim: SimState, env: Env, lib: Library): void {
     if (all < 100) continue;
     for (const [race, n] of by) {
       if (race === cn.race || n / all < at || r.closedTo?.some((q) => q.race === race)) continue;
+      // Its own kind's sub-races are kin.
+      if (lib.species.find((sp) => sp.races.some((q) => q.id === race))?.id === cn.species) continue;
       // An open hand the author gave stays open.
       if (r.openTo?.includes(race)) continue;
       (r.closedTo ??= []).push({ race, since: sim.day });

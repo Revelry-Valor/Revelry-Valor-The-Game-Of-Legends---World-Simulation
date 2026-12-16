@@ -715,6 +715,9 @@ export interface SimState {
   country?: Record<string, Pop[]>;
   /** Pioneers holding dry country they don't know how to live in: years held, by race and province id ("race|id"). */
   pioneers?: Record<string, number>;
+  /** Each Library race's home country ("zone|band"; subraces.ts), and years its people have lived apart in other country, by race and province id. */
+  raceHome?: Record<string, string>;
+  subraceYears?: Record<string, number>;
   /** Each farmed province's village sites (by province id; rural.ts). */
   sites?: Record<string, VillageSite[]>;
   /** Every tongue spoken or once spoken (languages.ts). */
