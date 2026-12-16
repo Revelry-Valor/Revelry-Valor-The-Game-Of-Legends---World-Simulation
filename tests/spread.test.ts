@@ -272,3 +272,23 @@ describe('a realm’s law keeping other races out of its land (step 5)', () => {
     expect(clan.realm!.closedTo?.[0].byHand).toBe(true);
   }, 120000);
 });
+
+describe('families sharing the wild food', () => {
+  it('shares a point’s plants among the races there by what each needs, whichever is listed first', () => {
+    const sim = newSim(env, 8);
+    for (const b of Object.keys(sim.beasts)) sim.beasts[b].fill(0);
+    const k = [...env.land.keys()].find((q) => env.land[q])!;
+    const A = densityOf(sim, env, 'a');
+    const B = densityOf(sim, env, 'b');
+    A[k] = 100;
+    B[k] = 100;
+    const r = (): DensityRace => ({ need: 1, births: 0, deaths: 0, attitude: 'Welcoming', species: 's', live: (q) => (env.land[q] ? 1 : -1) });
+    const ra = r();
+    const rb = r();
+    const left = new Float32Array(env.n);
+    left[k] = 100;
+    densityMonth({ sim, env, left, race: (id) => (id === 'a' ? ra : rb) });
+    // Half fed each: the same hunger, so the same losses.
+    expect(A.reduce((x, y) => x + y, 0)).toBeCloseTo(B.reduce((x, y) => x + y, 0), 1);
+  });
+});

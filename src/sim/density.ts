@@ -140,6 +140,15 @@ export function densityMonth(c: DensityContext): void {
   const { w, h, n } = env;
   const wrap = env.wrapKm > 0;
   const races = Object.keys(all).filter((id) => c.race(id));
+  // The wild plants at each point are shared among the races there by what each needs (none eats
+  // first because it was listed first).
+  const left0 = Float32Array.from(left);
+  const wanted = new Float32Array(n);
+  for (const id of races) {
+    const D = all[id];
+    const need = c.race(id)!.need;
+    for (let k = 0; k < n; k++) if (D[k] > 0) wanted[k] += D[k] * need;
+  }
   for (const id of races) {
     const r = c.race(id)!;
     const D = all[id];
@@ -157,8 +166,10 @@ export function densityMonth(c: DensityContext): void {
         continue;
       }
       const need = P * r.need;
-      let got = Math.min(left[k], need * PLANT_PART);
-      left[k] -= got;
+      // Its share of the plants here.
+      const share = Math.min(left[k], wanted[k] > need ? (left0[k] * need) / wanted[k] : left0[k]);
+      let plants = Math.min(share, need * PLANT_PART);
+      let got = plants;
       // Game: a little of what the beasts here are worth in meat, thinning them.
       for (const b of env.beastInfo) {
         if (b.water || got >= need) continue;
@@ -170,12 +181,13 @@ export function densityMonth(c: DensityContext): void {
         B[k] = Math.max(0, B[k] - take / (b.meat * env.cellArea));
         markThinned(sim, b.id, k);
       }
-      // Short of game, more of the wild plants.
-      if (got < need && left[k] > 0) {
-        const more = Math.min(left[k], need - got);
-        left[k] -= more;
+      // Short of game, more of the wild plants (its share).
+      if (got < need && share > plants) {
+        const more = Math.min(share - plants, need - got);
+        plants += more;
         got += more;
       }
+      left[k] = Math.max(0, left[k] - plants);
       const f = need > 0 ? Math.min(1.2, got / need) : 1;
       fed[k] = f;
       ate[k] = got;

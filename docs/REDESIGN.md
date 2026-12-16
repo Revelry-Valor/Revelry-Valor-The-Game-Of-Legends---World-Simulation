@@ -1601,6 +1601,8 @@ On the stand-in world (a continuous spread of Humans and Elves), groups started 
 - **After about three generations** of mixing there (a generation is 35% of that ancestor's lifespan: about 74 years for Humans), they blend into that ancestor. Highland Humans and Humans make Humans; two sub-races of Humans make Humans. Their families, wild folk, towns and tribes there become it, and the event is logged.
 - **A month not mixing** starts that province's count again (the counts are saved with the world).
 - **Never blending.** Races of the Library with no common ancestor (Elf and Winter Elves) never blend, nor do different species.
+
+**Fixed: families share the wild food fairly** (`sim/density.ts`). Races in the wild used to eat one after another in a fixed order, so where two lived at one point the race listed first ate its fill and the other went hungry; a newly formed sub-race, always listed last, withered where its parent race spread back in (on the stand-in world, the Rainforest Elves fell from about 6,700 to under 700 in 30 years). Now each point's wild plants are shared among the races there by what each needs.
 ### 8.2 Species, races and the creator
 - **Species** set the biological base: the environments they live best in, and fixed traits.
 - **Races** are the individual peoples within a species, each a variation on the species, with its own preferences and traits.
