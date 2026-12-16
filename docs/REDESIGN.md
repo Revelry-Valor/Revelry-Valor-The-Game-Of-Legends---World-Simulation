@@ -1603,6 +1603,17 @@ On the stand-in world (a continuous spread of Humans and Elves), groups started 
 - **Never blending.** Races of the Library with no common ancestor (Elf and Winter Elves) never blend, nor do different species.
 
 **Fixed: families share the wild food fairly** (`sim/density.ts`). Races in the wild used to eat one after another in a fixed order, so where two lived at one point the race listed first ate its fill and the other went hungry; a newly formed sub-race, always listed last, withered where its parent race spread back in (on the stand-in world, the Rainforest Elves fell from about 6,700 to under 700 in 30 years). Now each point's wild plants are shared among the races there by what each needs.
+
+**Built: step 5, the brush fitting races to the land** (`ui/peoples.ts`). The race picker lists every race, sub-races included, so a sub-race can be placed directly. The population brush has a "Fit to the land" box, on by default. In each province painted, the chosen race is fitted to that kind of country (`subraceFor`):
+
+- its home keeps the race itself;
+- an ancestor's home gives that ancestor;
+- a country where it has a sub-race gives that sub-race;
+- otherwise a new sub-race is made on the spot, with a notice to rename it in the Library (and the world keeps its own library).
+
+A race placed for the first time calls that province's country home. No race is made for a province its people couldn't live in (no fresh water, ground they can't cross). The people added join the nearest clan of the same species. With the box off, the brush places exactly the race chosen.
+
+**Fixed: one species shares its land** (`sim/density.ts` `canLiveTogether`). A wary race (Elves) treated its own sub-races as strangers and pushed them out where they met. Races of one species now always live side by side.
 ### 8.2 Species, races and the creator
 - **Species** set the biological base: the environments they live best in, and fixed traits.
 - **Races** are the individual peoples within a species, each a variation on the species, with its own preferences and traits.

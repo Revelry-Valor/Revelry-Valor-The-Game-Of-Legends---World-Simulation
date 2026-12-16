@@ -103,9 +103,9 @@ const liveFor = (r: DensityRace, k: number, p: number) => {
   return s === 'no' ? -1 : r.live(k) >= 0 ? r.live(k) : DRY_LIVE;
 };
 
-/** Whether two races can live side by side (each must accept the other). */
+/** Whether two races can live side by side (each must accept the other; races of one species, sub-races and all, always can). */
 export function canLiveTogether(a: DensityRace, aId: string, b: DensityRace, bId: string): boolean {
-  if (aId === bId) return true;
+  if (aId === bId || (a.species && a.species === b.species)) return true;
   const accepts = (x: DensityRace, y: DensityRace) => x.attitude === 'Welcoming' || (x.attitude === 'Indifferent' && x.species === y.species);
   return accepts(a, b) && accepts(b, a);
 }

@@ -122,6 +122,8 @@ describe('wilderness density', () => {
     const friend = race({ attitude: 'Welcoming', species: 'dwarf' });
     expect(canLiveTogether(man, 'man', friend, 'dwarf')).toBe(true);
     expect(canLiveTogether(man, 'man', elf, 'elf')).toBe(false);
+    // A wary race lives beside its own sub-races (one species).
+    expect(canLiveTogether(elf, 'elf', race({ attitude: 'Wary', species: 'elf' }), 'rainforest-elf')).toBe(true);
     const sim = newSim(env, 4);
     const k = cellAt(1500, 1000);
     densityOf(sim, env, 'man')[k] = 400;

@@ -14,6 +14,7 @@ import { clanKnows, hasArchive, keepers } from '../sim/tech';
 import { ALL_FOOD_TECH, foodTechFrom, provinceFood, provinceLand } from '../sim/food';
 import { farmLayer, villagesOf } from '../sim/rural';
 import { walkingNetwork } from '../sim/roads';
+import { provinceCountries, subraceFor } from '../sim/subraces';
 import { drawsFood, farmShareOf, surplusGoesTo } from '../sim/catchment';
 import { FARM_SHARE, INNER_RING_KM, MARKET, ringOf, tierName, tierOf, TOWN_FIELDS_KM } from '../sim/tiers';
 import { cultureOf, localText, MAX_TRADITIONS } from '../sim/culture';
@@ -266,6 +267,8 @@ export function createPeoples(d: PeoplesDeps): Peoples {
   let addBy: 'density' | 'count' = 'density';
   let addDensity = 5;
   let addPeopleClan: 'nearest' | 'selected' = 'nearest';
+  /** The brush fits the chosen race to each province's country (its sub-race there, made if need be; subraces.ts). */
+  let addFit = true;
   let painting: Set<number> | null = null;
   let paintRev = 0;
   let addClan: 'new' | 'selected' = 'new';
@@ -295,13 +298,44 @@ export function createPeoples(d: PeoplesDeps): Peoples {
     if (p < 0 || painting.has(p)) return;
     painting.add(p);
     if (e.prov.kind[p] !== 0) return;
-    // Whose people: the nearest clan of the race (by its towns and tribes), or the selected one's.
+    const L = lib();
+    const speciesOf = (race: string) => L.species.find((sp) => sp.races.some((r) => r.id === race))?.id ?? '';
+    // Which race: the chosen one, or (fitting it to the land) its race for this kind of country.
+    let race = addRace;
+    if (addFit) {
+      const C = provinceCountries(e);
+      const base = L.species.flatMap((sp) => sp.races).find((r) => r.id === addRace);
+      // A race first placed here calls this country home.
+      if (base && !base.origin && !s.raceHome?.[addRace] && C[p]) (s.raceHome ??= {})[addRace] = C[p];
+      const before = new Set(L.species.flatMap((sp) => sp.races.map((r) => r.id)));
+      const cells = [...e.prov.cells.subarray(e.prov.start[p], e.prov.start[p + 1])].filter((k) => e.land[k]);
+      // No race is made for a province its people couldn't live in (no fresh water, ground they can't cross).
+      const att = attractionFor(e, L, addRace);
+      if ((addBy === 'density' ? addDensity : addPeople) > 0 && !cells.some((k) => (att?.score(k) ?? -1) >= 0)) {
+        if (!warned) {
+          warned = true;
+          toast(`The ${raceName(addRace)} can’t live in that province: no fresh water they can live by, or ground they can’t cross.`);
+        }
+        return;
+      }
+      const fit = C[p] ? subraceFor(s, e, L, addRace, C[p], cells) : null;
+      if (fit) {
+        race = fit.id;
+        if (!before.has(fit.id)) {
+          toast(`A new race: the ${fit.name}, grown from the ${raceName(addRace)} for this country (rename it in the Library).`);
+          const w = d.world();
+          if (!w.library) w.library = L;
+        }
+      }
+    }
+    // Whose people: the nearest clan of its species (by its towns and tribes), or the selected one's.
     let clan = -1;
     if (addPeopleClan === 'selected') clan = s.tribes.find((t) => t.id === selected)?.clan ?? s.settlements.find((q) => q.id === selected)?.clan ?? -1;
     else {
       let best = Infinity;
+      const sp = speciesOf(race);
       for (const q of [...s.settlements.filter((st) => !st.ruined), ...s.tribes]) {
-        if (q.race !== addRace) continue;
+        if (q.race !== race && (!sp || q.species !== sp)) continue;
         const dd = Math.hypot(q.x - x, q.y - y);
         if (dd < best) [best, clan] = [dd, q.clan];
       }
@@ -314,13 +348,13 @@ export function createPeoples(d: PeoplesDeps): Peoples {
     }
     const people = addBy === 'density' ? Math.round((addDensity * e.prov.area[p]) / SQ_KM_PER_SQ_MI) : addPeople;
     if ((addBy === 'density' ? addDensity : addPeople) > 0 && clan < 0) return;
-    if (populateProvince(s, e, lib(), addRace, p, people, clan)) {
+    if (populateProvince(s, e, L, race, p, people, clan)) {
       paintRev++;
       landDirty = true;
       d.redraw();
     } else if ((addBy === 'density' ? addDensity : addPeople) > 0 && !warned) {
       warned = true;
-      toast(`The ${raceName(addRace)} can’t live in that province (its climate or ground is against them, per the Library).`);
+      toast(`The ${raceName(race)} can’t live in that province: no fresh water they can live by, or ground they can’t cross.`);
     }
   };
   let warned = false;
@@ -2451,6 +2485,7 @@ export function createPeoples(d: PeoplesDeps): Peoples {
                       : null,
                     addBy === 'count' ? h('div', { class: 'field' }, h('label', {}, 'People per province'), h('select', { onchange: (e: Event) => { addPeople = Number((e.target as HTMLSelectElement).value); render(); } }, ...[0, 100, 250, 500, 1000, 2500, 5000, 10000, 25000].map((v) => h('option', { value: String(v), selected: v === addPeople }, v ? v.toLocaleString() : 'None (clear)')))) : null,
                     addBy === 'count' ? numberField({ label: 'Or exactly', value: addPeople, min: 0, max: 100000, step: 50, change: (v) => { addPeople = Math.max(0, Math.min(100000, Math.round(v))); } }) : null,
+                    h('label', { class: 'field-row small' }, h('input', { type: 'checkbox', checked: addFit, onchange: (ev: Event) => { addFit = (ev.target as HTMLInputElement).checked; } }), 'Fit to the land: in each province, its sub-race for that kind of country (made if there is none yet)'),
                     choice<'nearest' | 'selected'>('Whose people', [{ value: 'nearest', label: 'The nearest clan of the race' }, { value: 'selected', label: 'The selected one’s clan', disabled: selected === null }], addPeopleClan, (v) => { addPeopleClan = v; }),
                   )
                 : null,
