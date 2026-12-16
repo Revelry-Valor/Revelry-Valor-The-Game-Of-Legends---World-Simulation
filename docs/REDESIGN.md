@@ -1614,6 +1614,34 @@ On the stand-in world (a continuous spread of Humans and Elves), groups started 
 A race placed for the first time calls that province's country home. No race is made for a province its people couldn't live in (no fresh water, ground they can't cross). The people added join the nearest clan of the same species. With the box off, the brush places exactly the race chosen.
 
 **Fixed: one species shares its land** (`sim/density.ts` `canLiveTogether`). A wary race (Elves) treated its own sub-races as strangers and pushed them out where they met. Races of one species now always live side by side.
+
+### Counties (agreed with the designer)
+
+Each province is split into counties. Settlements stand at set spots in their county, and the county's room limits how many and how big. Resources are counted by county. Roads run within and between counties. A county's lord decides its main settlement.
+
+- **Size.** Counties are about 350 sq mi each (about 20 mi across), so a standard 40-mile province has 4 or 5; more land, more counties.
+- **Room.** A county has a point of room per 60 sq mi of land. A village takes 1 point, a town 3, a city 6, and a great city the whole county: nothing else can form there. As villages grow into towns, fewer fit.
+- **Spots.** Each county has set spots where its settlements stand.
+- **Resources.** Each settlement has its own set of what it produces, gathered by county. The detailed town budget goes (stockpiles, jobs, rent and tax in goods, market buying). Trade between counties is a link carrying named goods, which builds roads and wealth.
+- **Roads.** Paths within a county run from each settlement to the county's main settlement; between counties, from main settlement to main settlement of neighbouring counties; busy links grow into roads.
+- **Lords.** When a lord is given a county, its main settlement (its seat) is chosen then, at random (favouring the bigger), and each of its settlements gets its own rolled measures of whether it stands (how stable, how well defended).
+- **Also agreed.** Population by province. Culture like races (spreading with people and from towns, growing apart when cut off, blending where mixed; traditions as flavour), and faith and language the same way.
+
+Steps:
+1. Counties: made, shown, room and spots.
+2. Settlements on county spots, limited by room.
+3. Population by province.
+4. Resources by county, and the town budget cut back.
+5. Roads within and between counties.
+6. Lords, seats and rolled measures.
+7. Culture, faith and language by province, like races.
+
+**Built: step 1, counties made and shown** (`core/counties.ts`; `ui/provinces.ts`).
+
+- **How they're made.** Each land province is split into round(its sq mi / 350) counties, at least one, on the provinces' own fine grid. Seeds are spread through the province (the first a repeatable point of it, each next the point furthest from those chosen), settled twice toward their counties' middles. Each county is grown from its seed over the province's points, so it is one piece.
+- **Room and spots.** A county's room is its sq mi / 60 (at least 2). It has as many spots: the point nearest its middle first, then each next the point furthest from those chosen, a little off the grid.
+- **Never saved.** Counties are worked out from the provinces whenever they are, never saved: the same provinces give the same counties.
+- **On the map.** The Provinces map draws county borders as fine dashed lines inside the provinces, and their spots as small dots closer in. The cursor readout and a province's card give its counties, sizes and room.
 ### 8.2 Species, races and the creator
 - **Species** set the biological base: the environments they live best in, and fixed traits.
 - **Races** are the individual peoples within a species, each a variation on the species, with its own preferences and traits.

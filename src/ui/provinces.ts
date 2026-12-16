@@ -1,3 +1,4 @@
+import { countiesOf, countyAt } from '../core/counties';
 import type { Climate } from '../core/climate';
 import { fineIndex } from '../core/finegeo';
 import { REGION_KINDS } from '../core/geography';
@@ -66,6 +67,9 @@ export function createProvinces(d: ProvincesDeps): Provinces {
   let paths: Path2D[] = [];
   let boxes: Float32Array = new Float32Array(0);
   let landLines: Path2D | null = null;
+  /** Borders between the counties of a province (counties.ts), drawn thinner once zoomed in. */
+  let countyLines: Path2D | null = null;
+  let countySpots: number[] = [];
   let seaLines: Path2D | null = null;
   let coastLines: Path2D | null = null;
   let colours: string[] = [];
@@ -158,6 +162,13 @@ export function createProvinces(d: ProvincesDeps): Provinces {
       boxes.set([x0, y0, x1, y1], i * 4);
     });
     landLines = new Path2D();
+    countyLines = new Path2D();
+    const cm = countiesOf(m);
+    for (const b of cm.borders) {
+      countyLines.moveTo(b[0], b[1]);
+      for (let i = 2; i < b.length; i += 2) countyLines.lineTo(b[i], b[i + 1]);
+    }
+    countySpots = cm.counties.flatMap((c) => c.spots);
     seaLines = new Path2D();
     coastLines = new Path2D();
     const wet = (i: number) => i >= 0 && (m.provinces[i].kind === 'sea' || m.provinces[i].kind === 'river');
@@ -287,6 +298,11 @@ export function createProvinces(d: ProvincesDeps): Provinces {
     add('Province', `No. ${p.id}`);
     add('Terrain', `${p.terrain}${p.kind === 'wasteland' ? ' (impassable: nobody can hold it)' : ''}`);
     add('Size', `${fmtInt(p.area / SQ_KM_PER_SQ_MI)} sq mi`);
+    {
+      const cm = countiesOf(map);
+      const cs = cm.byProvince[i].map((q) => cm.counties[q]);
+      if (cs.length) add('Counties', `${cs.length}: ${cs.map((c) => `${fmtInt(c.area / SQ_KM_PER_SQ_MI)} sq mi (room ${c.room})`).join(', ')}`);
+    }
     if (cl?.geo) {
       const names = geoNames(d.world().surface, cl);
       if (p.region >= 0) {
@@ -388,6 +404,23 @@ export function createProvinces(d: ProvincesDeps): Provinces {
           g.lineWidth = px * 0.8 * thin;
           g.stroke(seaLines);
         }
+        if (countyLines && scale > 0.15) {
+          // Counties: fine dashed lines inside the provinces, and their settlement spots closer in.
+          g.save();
+          g.setLineDash([px * 4, px * 3]);
+          g.strokeStyle = show === 'colour' ? 'rgba(28,22,16,0.6)' : 'rgba(36,28,20,0.5)';
+          g.lineWidth = px * 0.6;
+          g.stroke(countyLines);
+          g.restore();
+          if (scale > 0.5) {
+            g.fillStyle = 'rgba(36,28,20,0.45)';
+            for (let i = 0; i < countySpots.length; i += 2) {
+              g.beginPath();
+              g.arc(countySpots[i], countySpots[i + 1], px * 1.6, 0, Math.PI * 2);
+              g.fill();
+            }
+          }
+        }
         if (landLines) {
           g.strokeStyle = show === 'colour' ? 'rgba(28,22,16,0.8)' : 'rgba(36,28,20,0.6)';
           g.lineWidth = px * 1 * thin;
@@ -441,6 +474,12 @@ export function createProvinces(d: ProvincesDeps): Provinces {
       const kind = p.kind === 'wasteland' ? 'impassable' : p.kind;
       const extra = [p.coastal ? 'coastal' : '', p.river ? 'on a river' : ''].filter(Boolean).join(', ');
       items.push({ label: 'Province', value: `No. ${p.id} · ${p.terrain} (${kind}) · ${fmtInt(p.area / SQ_KM_PER_SQ_MI)} sq mi${extra ? ` · ${extra}` : ''} · ${p.neighbours.length} neighbours` });
+      const ci = countyAt(map, x, y);
+      if (ci >= 0) {
+        const cm = countiesOf(map);
+        const c = cm.counties[ci];
+        items.push({ label: 'County', value: `${cm.byProvince[c.province].indexOf(ci) + 1} of ${cm.byProvince[c.province].length} · ${fmtInt(c.area / SQ_KM_PER_SQ_MI)} sq mi · room for ${c.room} (villages 1, towns 3, cities 6)` });
+      }
       return items;
     },
   };
