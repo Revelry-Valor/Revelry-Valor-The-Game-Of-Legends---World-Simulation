@@ -181,6 +181,8 @@ export function provinceIndex(env: Env, pm: ProvinceMap): ProvIndex {
 /** Use the generator's provinces from now on. */
 export function attachProvinces(env: Env, pm: ProvinceMap | null): void {
   env.prov = pm ? provinceIndex(env, pm) : cellProvinces(env);
+  // The province map itself, for its counties (counties.ts).
+  env.pmap = pm ?? undefined;
 }
 
 /** The province at a place (−1 none). */

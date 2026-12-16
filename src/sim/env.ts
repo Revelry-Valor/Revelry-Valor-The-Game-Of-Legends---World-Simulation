@@ -114,6 +114,8 @@ export interface Env {
   resInfo: ResInfo[];
   /** The provinces (land.ts): from the generator, or each point its own until it has them. */
   prov: ProvIndex;
+  /** The province map the provinces came from (for counties), where there is one. */
+  pmap?: ProvinceMap;
   /** The land's own mana (Phase 11): natural nodes, the world tree's roots and anchor, and the mana they give (0–1 at each point). */
   manaLand: { nodes: ManaNode[]; roots: ManaLine[]; anchor: { x: number; y: number } | null };
   manaBase: Float32Array;

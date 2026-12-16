@@ -12,6 +12,8 @@ import { manaYear } from './mana';
 import { holdYear, type Presence } from './holding';
 import { PATH_WEAR, villagePaths } from './roads';
 import { blendYear, subracesYear } from './subraces';
+import { countyUse, roomOfTier, spotFor } from './countyroom';
+import { countyAt } from '../core/counties';
 import { bindProvinces, claimNear, heldArea, holderOf, provAt, provinceSpan, provincesNear, setHolder, tidyProvinces, transferAll, useProvinces } from './land';
 import { landCell, PLANT_K, type Env } from './env';
 import { attraction, hardBirths, hardDeaths, type Wants } from './attraction';
@@ -659,6 +661,9 @@ export function addDawnCity(sim: SimState, env: Env, lib: Library, raceId: strin
   const ri = raceInfo(lib, raceId);
   if (!ri) return null;
   ({ x, y } = landPoint(env, x, y));
+  // On the nearest spot of its county (placed by hand: whatever the room; counties.ts).
+  const sp = spotFor(sim, env, x, y, true);
+  if (sp) ({ x, y } = sp);
   const old = sim.settlements.find((s) => s.kind === 'dawn' && s.holyTo.includes(raceId));
   if (old) {
     moveSettlement(sim, env, lib, old.id, x, y);
@@ -1610,6 +1615,84 @@ function foundFromSite(sim: SimState, env: Env, lib: Library, info: Info, site: 
   return st;
 }
 
+/**
+ * Room for a settlement to grow into a tier in its county (countyroom.ts): what the tier takes
+ * beyond what it takes now, from the county's free room, else from the smallest of its neighbours
+ * there (farm villages first, then smaller settlements), who join it: their people move in. Never a
+ * dawn city, a realm's capital, a holy place, or a settlement an army is about. Nothing changes
+ * if there isn't room enough even so.
+ */
+export function makeRoom(sim: SimState, env: Env, st: Settlement, tier: number): boolean {
+  const u = countyUse(sim, env);
+  const c = env.pmap ? countyAt(env.pmap, st.x, st.y) : -1;
+  if (!u || c < 0) return true;
+  const county = u.cm.counties[c];
+  const cost = (t: number) => Math.min(county.room, roomOfTier(t));
+  const need = cost(tier) - cost(tierOf(st));
+  let free = county.room - u.use[c].used;
+  if (free >= need) return true;
+  // The smallest neighbours there, farm villages first.
+  const capitals = new Set(sim.clans.map((q) => q.realm?.capital ?? -1));
+  const busy = (o: Settlement) => !!o.besieged || (sim.armies ?? []).some((a) => a.target === o.id || a.siege?.town === o.id);
+  const sites = [...u.use[c].sites].sort((a, b) => a.site.pop - b.site.pop);
+  const towns = u.use[c].towns
+    .filter((o) => o !== st && o.pop < st.pop && o.kind !== 'dawn' && !capitals.has(o.id) && !o.holyTo.length && !busy(o))
+    .sort((a, b) => a.pop - b.pop);
+  const takeSites: typeof sites = [];
+  const takeTowns: Settlement[] = [];
+  for (const s of sites) {
+    if (free >= need) break;
+    takeSites.push(s);
+    free += 1;
+  }
+  for (const o of towns) {
+    if (free >= need) break;
+    takeTowns.push(o);
+    free += Math.min(county.room, roomOfTier(tierOf(o)));
+  }
+  if (free < need) return false;
+  // They join it.
+  for (const { key, site } of takeSites) {
+    const culture = site.culture || st.culture;
+    if (site.pop >= 1) joinPops(sim, st, [{ race: st.race, culture, language: tongueOf(sim, culture), faith: st.faith ?? '', cls: 'commoner', n: site.pop }]);
+    sim.sites![key] = (sim.sites![key] ?? []).filter((q) => q !== site);
+  }
+  for (const o of takeTowns) {
+    movePeople(sim, o, st, o.pop);
+    for (const v of sim.settlements) if (v.partOf === o.id) v.partOf = st.id;
+    sim.routes = sim.routes.filter((r) => r.a !== o.id && r.b !== o.id);
+    sim.caravans = sim.caravans.filter((cv) => cv.from !== o.id && cv.to !== o.id);
+    removeSettlement(sim, o.id, env);
+  }
+  const names = [...takeTowns.map((o) => o.name), ...takeSites.map((s) => s.site.name)];
+  if (names.length) log(sim, `${st.name} has grown over ${names.length > 3 ? `${names.slice(0, 3).join(', ')} and ${names.length - 3} more` : names.join(' and ')}: their people live in ${st.name} now.`, st.x, st.y);
+  return true;
+}
+
+/** Room for a farm village to become a market town (three points of room for its one): from free room, else the smallest farm villages of its county joining it. */
+function siteRoom(sim: SimState, env: Env, site: VillageSite, key: string): boolean {
+  const u = countyUse(sim, env);
+  const c = env.pmap ? countyAt(env.pmap, site.x, site.y) : -1;
+  if (!u || c < 0) return true;
+  const county = u.cm.counties[c];
+  const need = Math.min(county.room, roomOfTier(MARKET)) - 1;
+  let free = county.room - u.use[c].used;
+  if (free >= need) return true;
+  const others = u.use[c].sites.filter((s) => s.site !== site && s.site.pop <= site.pop).sort((a, b) => a.site.pop - b.site.pop);
+  const take: typeof others = [];
+  for (const s of others) {
+    if (free >= need) break;
+    take.push(s);
+    free++;
+  }
+  if (free < need) return false;
+  for (const s of take) {
+    site.pop += s.site.pop;
+    sim.sites![s.key] = (sim.sites![s.key] ?? []).filter((q) => q !== s.site);
+  }
+  return true;
+}
+
 /** A settlement dwindled back into a village site: its people to the countryside, its spot and name kept (tiers.ts). */
 function backToSite(sim: SimState, env: Env, st: Settlement): void {
   const p = provAt(env, st.x, st.y);
@@ -1693,6 +1776,7 @@ function popsYear(sim: SimState, env: Env, lib: Library, info: Info): void {
       unfound: (st) => backToSite(sim, env, st),
       pinned: (st) => !!st.besieged || (sim.armies ?? []).some((a) => a.target === st.id || a.siege?.town === st.id || (a.from[st.id] ?? 0) > 0),
       log: (text, x, y) => log(sim, text, x, y),
+      ...(env.pmap ? { makeRoom: (st: Settlement, tier: number) => makeRoom(sim, env, st, tier), siteRoom: (site: VillageSite, key: string) => siteRoom(sim, env, site, key) } : {}),
     });
     // Each town's catchment: the provinces' surplus split among the towns reaching them (catchment.ts).
     catchmentYear({
@@ -1990,7 +2074,10 @@ function trySettle(sim: SimState, env: Env, lib: Library, t: Tribe, ri: RaceInfo
   for (const o of sim.tribes) if (o !== t && dist(env, o.x, o.y, t.x, t.y) < ri.range * 3) crowd += o.pop / 300;
   const p = ri.lifestyle === 'Settled' ? (score >= 0.6 ? 0.3 : 0.05) : ri.lifestyle === 'Nomadic' ? (rich === 1 ? 0.01 : 0) : 0.02 + 0.08 * rich + 0.06 * Math.min(1, crowd);
   if (rand(sim) >= p) return false;
-  const at = landPoint(env, t.winter.x, t.winter.y);
+  // On a free spot of its county, if it has room for a village (counties.ts).
+  const sp = env.pmap ? spotFor(sim, env, t.winter.x, t.winter.y) : null;
+  if (env.pmap && !sp) return false;
+  const at = sp ?? landPoint(env, t.winter.x, t.winter.y);
   const v: Settlement = { id: sim.nextId++, name: t.name, kind: 'village', clan: t.clan, species: t.species, race: t.race, culture: t.culture, x: at.x, y: at.y, pop: t.pop, fed: t.fed, warband: Math.round(t.pop * ri.warShare * 0.6), holyTo: [], ruined: false, founded: sim.day, ruinedOn: -1, economy: newEconomy(t.pop, ri.need, foundingMonths(env, t.winter.x, t.winter.y, sim.day)), techs: [...(clan?.techs ?? [])] };
   startPops(sim, v, popsOf(sim, t));
   sim.settlements.push(v);
@@ -2086,6 +2173,8 @@ function settlementsYearly(sim: SimState, env: Env, lib: Library, info: Info): v
   // Ruins rebuilt.
   for (const st of sim.settlements) {
     if (!st.ruined || sim.day - st.ruinedOn < DAYS_PER_YEAR) continue;
+    // Only where its county has room for it again (counties.ts).
+    if (env.pmap && !st.layer && !spotFor(sim, env, st.x, st.y)) continue;
     for (const t of sim.tribes) {
       const ri = info(t);
       if (!ri || t.fed < 0.9 || t.pop < 60 || dist(env, t.x, t.y, st.x, st.y) > ri.range * 2.5) continue;
@@ -2163,6 +2252,9 @@ function villagesFromWild(sim: SimState, env: Env, lib: Library, info: Info): vo
         if (s > best) [best, spot] = [s, c];
       }
       if (spot < 0) continue;
+      // On a free spot of the county there, if it has room for a village (counties.ts).
+      const cs = env.pmap ? spotFor(sim, env, xOfCell(env, spot), yOf(env, spot)) : null;
+      if (env.pmap && !cs) continue;
       let pop = 0;
       for (const c of hood) {
         const t = D[c] * FOUND_TAKE;
@@ -2170,7 +2262,7 @@ function villagesFromWild(sim: SimState, env: Env, lib: Library, info: Info): vo
         pop += t;
       }
       pop = Math.round(pop);
-      const at = landPoint(env, xOfCell(env, spot), yOf(env, spot));
+      const at = cs ?? landPoint(env, xOfCell(env, spot), yOf(env, spot));
       // Who they are: the wild folk of the province (their cultures and faiths), else their kin town's.
       const folk = fromCountry(sim, env, provAt(env, at.x, at.y), race, pop, kin);
       const culture = mainOf(folk.filter((q) => q.culture), 'culture') || kin?.culture || startCulture(lib, ri.species, ri.race);

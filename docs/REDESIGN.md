@@ -1642,6 +1642,16 @@ Steps:
 - **Room and spots.** A county's room is its sq mi / 60 (at least 2). It has as many spots: the point nearest its middle first, then each next the point furthest from those chosen, a little off the grid.
 - **Never saved.** Counties are worked out from the provinces whenever they are, never saved: the same provinces give the same counties.
 - **On the map.** The Provinces map draws county borders as fine dashed lines inside the provinces, and their spots as small dots closer in. The cursor readout and a province's card give its counties, sizes and room.
+
+**Built: step 2, settlements on county spots, limited by room** (`sim/countyroom.ts`; `sim/rural.ts`, `sim/tiers.ts`, `sim/sim.ts`; `core/counties.ts`; the province map kept on the environment as `env.pmap`).
+
+- **Room taken.** Every settlement and farm village stands in a county and takes room by its size: a hamlet, village or farm village 1, a market or large town 3, a city 6, a great city the whole county (`roomOfTier`, `countyUse`).
+- **New places.** Farm villages form only on free spots of their province's counties with room left, the best spots first (by farmland, water, traffic). The old spacing rules and inner-ring packing are gone with counties. New villages from the wild and tribes settling down stand on a free spot of the county there, and are not founded where the county is full. Ruins are rebuilt only where their county has room.
+- **Placing by hand.** A dawn city the author places snaps to the nearest spot of its county, whatever the room.
+- **Growing.** A settlement rising a size (market town, city, great city) needs the room that size takes beyond what it takes now (`makeRoom`). If the county is short, the smallest of its neighbours there join it, farm villages first, then smaller settlements (never a dawn city, a capital, a holy place, or a town under siege); their people move in, and it's logged ("… has grown over …"). If even that isn't enough (a bigger neighbour), it stays the size it is. A great city takes in everything else in its county.
+- **Farm village to market town.** It needs room for a market town (3 for its 1): free room, else the smallest farm villages of its county joining it.
+- **Spots.** Every spot now lies inside its own county (the first is the county's own point nearest its middle).
+- **Without counties** (no province map, as in older tests) the old spacing rules hold.
 ### 8.2 Species, races and the creator
 - **Species** set the biological base: the environments they live best in, and fixed traits.
 - **Races** are the individual peoples within a species, each a variation on the species, with its own preferences and traits.

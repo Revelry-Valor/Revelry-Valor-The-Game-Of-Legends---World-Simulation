@@ -173,7 +173,8 @@ export function countiesOf(pm: ProvinceMap): CountyMap {
       // Spots: the point nearest the middle first, then each furthest from those chosen (a little off the grid).
       const spotPts = [mine.reduce((a, q) => ((xOf(q) - cx) ** 2 + (yOf(q) - cy) ** 2 < (xOf(a) - cx) ** 2 + (yOf(a) - cy) ** 2 ? q : a))];
       const gap = new Float64Array(mine.length).fill(Infinity);
-      const spots = [cx, cy];
+      // (Its own point nearest its middle: an odd-shaped county's middle may lie outside it.)
+      const spots = [xOf(spotPts[0]), yOf(spotPts[0])];
       for (let s = 1; s < room; s++) {
         let best = -1;
         for (let i = 0; i < mine.length; i++) {

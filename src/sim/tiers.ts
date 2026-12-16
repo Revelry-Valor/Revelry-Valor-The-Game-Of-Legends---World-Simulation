@@ -110,6 +110,13 @@ export interface TiersContext {
   unfound(st: Settlement): void;
   /** Whether something (an army, a siege) needs a settlement to stay. */
   pinned(st: Settlement): boolean;
+  /**
+   * With counties (countyroom.ts): whether a settlement (or a farm village about to become a market
+   * town) can take the room of a tier in its county, taking in the smallest of its neighbours there
+   * when short (they join it). Without counties, the old spacing rules hold.
+   */
+  makeRoom?(st: Settlement, tier: number): boolean;
+  siteRoom?(site: VillageSite, key: string): boolean;
   log(text: string, x?: number, y?: number): void;
 }
 
@@ -128,13 +135,19 @@ export function tiersYear(c: TiersContext): void {
   for (const st of [...sim.settlements].sort((a, b) => b.pop - a.pop)) {
     if (st.ruined) continue;
     let t = tierOf(st);
+    const was = t;
     // Down: below 80% of what it needed (a market town grown from a village site, which may have risen at
     // 300 with a surplus to feed it, holds while it keeps 240).
     const floor = (q: number) => (q === MARKET && st.villageSince !== undefined ? DEMOTE_BELOW : TIERS[q].min * HYSTERESIS);
     while (t > 0 && st.pop < floor(t)) t--;
+    st.tier = t;
     // Up: past the next threshold, if there is room for one of that tier.
-    while (t < TIERS.length - 1 && st.pop >= TIERS[t + 1].min && (st.layer || !crowded(c, st.x, st.y, t + 1, exclusionFor(t + 1, c.waterFed(st)), st))) t++;
-    if (!fresh.has(st) && t > tierOf(st) && t >= MARKET && st.partOf === undefined) c.log(`${st.name} has grown into a ${TIERS[t].name.toLowerCase()}.`, st.x, st.y);
+    const roomFor = (q: number) => st.layer || (c.makeRoom ? c.makeRoom(st, q) : !crowded(c, st.x, st.y, q, exclusionFor(q, c.waterFed(st)), st));
+    while (t < TIERS.length - 1 && st.pop >= TIERS[t + 1].min && roomFor(t + 1)) {
+      t++;
+      st.tier = t;
+    }
+    if (!fresh.has(st) && t > was && t >= MARKET && st.partOf === undefined) c.log(`${st.name} has grown into a ${TIERS[t].name.toLowerCase()}.`, st.x, st.y);
     st.tier = t;
   }
 
@@ -147,8 +160,12 @@ export function tiersYear(c: TiersContext): void {
     for (const site of [...sites].sort((a, b) => b.pop - a.pop)) {
       const enough = site.pop >= PROMOTE || (site.pop >= PROMOTE_SURPLUS && surplus >= PROMOTE_SURPLUS);
       if (!enough) break;
-      if (crowded(c, site.x, site.y, MARKET, TIERS[MARKET].exclusion)) continue;
-      if (sim.settlements.some((o) => !o.ruined && !o.layer && c.dist(o.x, o.y, site.x, site.y) < TIERS[tierOf(o)].footprint + TIERS[MARKET].footprint)) continue;
+      if (c.siteRoom) {
+        if (!c.siteRoom(site, key)) continue;
+      } else {
+        if (crowded(c, site.x, site.y, MARKET, TIERS[MARKET].exclusion)) continue;
+        if (sim.settlements.some((o) => !o.ruined && !o.layer && c.dist(o.x, o.y, site.x, site.y) < TIERS[tierOf(o)].footprint + TIERS[MARKET].footprint)) continue;
+      }
       const st = c.found(site, p);
       if (!st) continue;
       st.tier = MARKET;

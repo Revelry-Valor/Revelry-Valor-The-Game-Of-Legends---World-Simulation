@@ -1,3 +1,4 @@
+import { countyUse, freeSpots } from './countyroom';
 import type { Library } from '../core/library';
 import type { Env } from './env';
 import { arableAt, fertilityAt, foodTechFrom, provinceFood, provinceLand, type FoodTech } from './food';
@@ -225,6 +226,8 @@ export function sitesYear(c: RuralContext): void {
   // Market towns and bigger have rings round them (tiers.ts): hamlets packed close in the first.
   const markets = towns.filter((t) => tierOf(t) >= MARKET);
   const inner = (x: number, y: number) => markets.some((t) => ringOf(t, x, y) === 1);
+  // With counties, villages stand on their free spots, as many as their room allows (countyroom.ts).
+  const rooms = countyUse(sim, env);
   for (let p = 0; p < P.count; p++) {
     const key = String(P.ids[p]);
     const farmedHere = (layer?.rural[p] ?? 0) > 0;
@@ -246,8 +249,26 @@ export function sitesYear(c: RuralContext): void {
       const gap = inner(x, y) ? Math.min(spacing, INNER_RING_SPACING) : spacing;
       return sites.some((s) => Math.hypot(s.x - x, s.y - y) < gap) || towns.some((t) => Math.hypot(t.x - x, t.y - y) < (tierOf(t) >= MARKET ? TIERS[tierOf(t)].footprint + 0.3 : Math.max(TIERS[tierOf(t)].footprint, FOOTPRINT_KM, spacing * 0.5)));
     };
-    // New sites at the best free spots.
-    if (sites.length < want) {
+    // New sites on the counties' free spots, the best first.
+    if (sites.length < want && rooms) {
+      const country = sim.country?.[key] ?? [];
+      const by = new Map<string, number>();
+      for (const q of country) by.set(q.culture, (by.get(q.culture) ?? 0) + q.n);
+      const culture = [...by].sort((a, b) => b[1] - a[1])[0]?.[0] ?? '';
+      const spots = freeSpots(sim, env, p, rooms)
+        .map((s) => ({ ...s, v: siteDraw(sim, env, cellAt(env, s.x, s.y)) }))
+        .sort((a, b) => b.v - a.v);
+      for (const s of spots) {
+        if (sites.length >= want) break;
+        const site = { id: sim.nextId++, name: c.name(culture), x: s.x, y: s.y, pop: 0, founded: sim.day, culture };
+        sites.push(site);
+        const u = rooms.use[s.county];
+        u.used++;
+        u.sites.push({ key, site });
+        const cs = rooms.cm.counties[s.county].spots;
+        for (let i = 0; i < cs.length / 2; i++) if (cs[2 * i] === s.x && cs[2 * i + 1] === s.y) u.taken.add(i);
+      }
+    } else if (sites.length < want) {
       const country = sim.country?.[key] ?? [];
       const by = new Map<string, number>();
       for (const q of country) by.set(q.culture, (by.get(q.culture) ?? 0) + q.n);
