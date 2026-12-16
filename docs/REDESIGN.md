@@ -1595,6 +1595,12 @@ Steps:
 - **Keeping it.** A world using the shared library is given its own copy when its first sub-race forms, so the sub-race is saved with the world.
 
 On the stand-in world (a continuous spread of Humans and Elves), groups started counting about year 45. The first sub-race, Rainforest Elf, formed between years 180 and 190, with about 6,700 people in the wild and 16 towns.
+
+**Built: step 4, sub-races blending back** (`sim/subraces.ts` `blendYear`, `commonRace`). Each year, a province where two or more races of one species live mixed is counted. Each of them must be at least 15% of that species' people there and at least 10 people, and they must have a common ancestor (the nearest race they all grew from).
+
+- **After about three generations** of mixing there (a generation is 35% of that ancestor's lifespan: about 74 years for Humans), they blend into that ancestor. Highland Humans and Humans make Humans; two sub-races of Humans make Humans. Their families, wild folk, towns and tribes there become it, and the event is logged.
+- **A month not mixing** starts that province's count again (the counts are saved with the world).
+- **Never blending.** Races of the Library with no common ancestor (Elf and Winter Elves) never blend, nor do different species.
 ### 8.2 Species, races and the creator
 - **Species** set the biological base: the environments they live best in, and fixed traits.
 - **Races** are the individual peoples within a species, each a variation on the species, with its own preferences and traits.

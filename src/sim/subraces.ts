@@ -180,17 +180,9 @@ export function convertPeople(sim: SimState, env: Env, from: string, to: string,
   return moved;
 }
 
-/**
- * Once a year: each race's groups living in another kind of country than its home, cut off from
- * their kin, count the years; a group holding on there about five generations grows apart into
- * that country's sub-race (or goes back to an ancestor whose home it is). Returns what happened.
- */
-export function subracesYear(sim: SimState, env: Env, lib: Library, log: (text: string, x?: number, y?: number) => void): { from: string; to: string; people: number }[] {
+/** The people of each race by province: families in the wild, towns and tribes. */
+export function peopleByRace(sim: SimState, env: Env): Map<string, Float64Array> {
   const P = env.prov;
-  if (!P?.real) return [];
-  const country = provinceCountries(env);
-  const done: { from: string; to: string; people: number }[] = [];
-  // The people of each race by province: families in the wild, towns and tribes.
   const byRace = new Map<string, Float64Array>();
   const add = (race: string, p: number, n: number) => {
     if (p < 0 || n <= 0) return;
@@ -206,6 +198,85 @@ export function subracesYear(sim: SimState, env: Env, lib: Library, log: (text: 
   };
   for (const st of sim.settlements) if (!st.ruined && !st.layer) add(st.race, provAt(st.x, st.y), st.pop);
   for (const t of sim.tribes) add(t.race, provAt(t.x, t.y), t.pop);
+  return byRace;
+}
+
+/** Generations sub-races must live mixed in a province before they blend back; a race needs this share of its species' people there (and at least PROVINCE_MIN) to count as mixing. */
+export const BLEND_GENERATIONS = 3;
+const MIX_SHARE = 0.15;
+
+/** The nearest race two races both grew from (one of them, if one grew from the other); null if none (two races of the Library). */
+export function commonRace(lib: Library, a: string, b: string): Race | null {
+  const fa = find(lib, a)?.race;
+  const fb = find(lib, b)?.race;
+  if (!fa || !fb) return null;
+  const lineA = [fa, ...ancestors(lib, fa)];
+  const idsB = new Set([fb, ...ancestors(lib, fb)].map((r) => r.id));
+  return lineA.find((r) => idsB.has(r.id)) ?? null;
+}
+
+/**
+ * Sub-races blending back (REDESIGN.md, "Races, sub-races and the god's hand", step 4): where
+ * sub-races of one species live mixed in a province (each at least 15% of its species' people
+ * there), year after year, about three generations on they blend into the nearest race they all
+ * grew from (Highland Humans and Humans make Humans; two sub-races of Humans make Humans). Races
+ * of the Library with no common ancestor never blend, nor do different species.
+ */
+export function blendYear(sim: SimState, env: Env, lib: Library, log: (text: string, x?: number, y?: number) => void): { into: string; from: string[]; p: number }[] {
+  const P = env.prov;
+  if (!P?.real) return [];
+  const byRace = peopleByRace(sim, env);
+  const years = (sim.blendYears ??= {});
+  const seen = new Set<string>();
+  const out: { into: string; from: string[]; p: number }[] = [];
+  const speciesOf = new Map<string, string>();
+  for (const sp of lib.species) for (const r of sp.races) speciesOf.set(r.id, sp.id);
+  for (let p = 0; p < P.count; p++) {
+    // The races of each species here.
+    const bySp = new Map<string, [string, number][]>();
+    for (const [race, a] of byRace) {
+      if (a[p] < PROVINCE_MIN) continue;
+      const sp = speciesOf.get(race);
+      if (!sp) continue;
+      (bySp.get(sp) ?? bySp.set(sp, []).get(sp)!).push([race, a[p]]);
+    }
+    for (const [sp, races] of bySp) {
+      if (races.length < 2) continue;
+      const all = races.reduce((n, [, v]) => n + v, 0);
+      const mixing = races.filter(([, v]) => v >= all * MIX_SHARE).map(([r]) => r);
+      if (mixing.length < 2) continue;
+      // The race they all grew from (none: they don't blend).
+      let into: Race | null = find(lib, mixing[0])?.race ?? null;
+      for (const r of mixing.slice(1)) into = into ? commonRace(lib, into.id, r) : null;
+      if (!into) continue;
+      const key = `${sp}|${P.ids[p]}`;
+      seen.add(key);
+      years[key] = (years[key] ?? 0) + 1;
+      const gen = Math.max(15, (into.lifespan ?? 70) * GENERATION_SHARE);
+      if (years[key] < BLEND_GENERATIONS * gen) continue;
+      const from = mixing.filter((r) => r !== into!.id);
+      for (const r of from) convertPeople(sim, env, r, into.id, new Set([p]));
+      delete years[key];
+      out.push({ into: into.id, from, p });
+      const names = from.map((r) => `the ${find(lib, r)?.race.name ?? r}`);
+      log(`${names.join(' and ')} ${mixing.includes(into.id) ? `and the ${into.name} ` : ''}have lived mixed for generations: they are all ${into.name} now.`, P.x[p], P.y[p]);
+    }
+  }
+  for (const key of Object.keys(years)) if (!seen.has(key)) delete years[key];
+  return out;
+}
+
+/**
+ * Once a year: each race's groups living in another kind of country than its home, cut off from
+ * their kin, count the years; a group holding on there about five generations grows apart into
+ * that country's sub-race (or goes back to an ancestor whose home it is). Returns what happened.
+ */
+export function subracesYear(sim: SimState, env: Env, lib: Library, log: (text: string, x?: number, y?: number) => void): { from: string; to: string; people: number }[] {
+  const P = env.prov;
+  if (!P?.real) return [];
+  const country = provinceCountries(env);
+  const done: { from: string; to: string; people: number }[] = [];
+  const byRace = peopleByRace(sim, env);
   const home = (sim.raceHome ??= {});
   const years = (sim.subraceYears ??= {});
   const seen = new Set<string>();

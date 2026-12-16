@@ -718,6 +718,8 @@ export interface SimState {
   /** Each Library race's home country ("zone|band"; subraces.ts), and years its people have lived apart in other country, by race and province id. */
   raceHome?: Record<string, string>;
   subraceYears?: Record<string, number>;
+  /** Years sub-races of a species have lived mixed in a province, by species and province id. */
+  blendYears?: Record<string, number>;
   /** Each farmed province's village sites (by province id; rural.ts). */
   sites?: Record<string, VillageSite[]>;
   /** Every tongue spoken or once spoken (languages.ts). */

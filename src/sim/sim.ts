@@ -11,7 +11,7 @@ import { riftPull, riftsYear, riftSpringNear } from './rifts';
 import { manaYear } from './mana';
 import { holdYear, type Presence } from './holding';
 import { PATH_WEAR, villagePaths } from './roads';
-import { subracesYear } from './subraces';
+import { blendYear, subracesYear } from './subraces';
 import { bindProvinces, claimNear, heldArea, holderOf, provAt, provinceSpan, provincesNear, setHolder, tidyProvinces, transferAll, useProvinces } from './land';
 import { landCell, PLANT_K, type Env } from './env';
 import { attraction, hardBirths, hardDeaths, type Wants } from './attraction';
@@ -1793,6 +1793,8 @@ function popsYear(sim: SimState, env: Env, lib: Library, info: Info): void {
   landLawsYear(sim, env, lib);
   // Groups living apart in other country grow into its sub-races (subraces.ts).
   subracesYear(sim, env, lib, (text, x, y) => log(sim, text, x, y));
+  // Sub-races living mixed blend back into the race they grew from.
+  blendYear(sim, env, lib, (text, x, y) => log(sim, text, x, y));
 }
 
 /** Months a province must stay crowded (more people than it feeds, nowhere emptier to go) before a tribe breaks off; how few and how many go. */
