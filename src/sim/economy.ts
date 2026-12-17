@@ -1,6 +1,6 @@
 import { PLANT_K, type Env, type ResInfo } from './env';
 import type { Economy, Settlement, SimState } from './state';
-import { canWork, techEffects } from './tech';
+import { canWork, techEffects, type TechEffects } from './tech';
 import { markThinned } from './thinned';
 import type { CultureFx } from './culture';
 import { arableAt, fertilityAt, foodTechFrom, netYield } from './food';
@@ -433,7 +433,15 @@ export function economyMonth(c: MonthContext): number {
   }
 
 
-  // ---- Stores spoil (salt keeps meat and fish), people eat, needs are met.
+  const eaten = eatAndKeep(env, e, R, pop, need, fx, cf);
+  e.made = made;
+  return need > 0 ? eaten / need : 1;
+}
+
+/** A month's spoiling, eating and needs from a settlement's stores; stores kept within what it can hold. Returns what it ate. */
+function eatAndKeep(env: Env, e: Economy, R: Reach, pop: number, need: number, fx: TechEffects, cf?: CultureFx): number {
+  const S = e.stores;
+  // Stores spoil (salt keeps meat and fish), people eat, needs are met.
   const salted = (S.salt ?? 0) >= pop * 0.005;
   for (const id of Object.keys(S)) {
     const r = resInfoOf(env, id);
@@ -479,6 +487,222 @@ export function economyMonth(c: MonthContext): number {
     if (S[id] > cap) S[id] = cap;
   }
   for (const id of Object.keys(S)) if (S[id] < 0.05) delete S[id];
+  return eaten;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The county ledger's settlement sections (REDESIGN.md, "Counties", step 4, stage 1)
+
+/** People a settlement's rates were set for: it rescans when its people have changed by more than this share. */
+const RESCAN_POP = 0.25;
+
+/**
+ * Set a settlement's monthly rates once (the scan): its workers on food first (enough to eat and a
+ * little over), then its needs (fuel, clothing, building, salt), then the best of what its land
+ * offers (and any role its county gave it), from its land, crops, game, what it knows and its
+ * culture, as the monthly work used to be planned, averaged over the year. Kept on its section
+ * (`rates`, `jobs`) with what they were set for (`scan`).
+ */
+export function scanRates(c: MonthContext): void {
+  const { sim, env, st } = c;
+  const e = (st.economy ??= newEconomy(st.pop, c.need, 3));
+  const R = reachOf(env, st, c.r, c.cellsNear, c.reachKey);
+  const pop = c.pop ?? st.pop;
+  const need = pop * c.need;
+  const W = Math.max(1, Math.round(pop * c.workShare) - (e.away ?? 0));
+  const fk = c.fieldKm !== undefined && c.fieldKm < c.r ? (c.fieldKm / c.r) ** 2 : 1;
+  const foodMax = Math.min(0.95, c.farmShare ?? 0.95);
+  const fx = techEffects(c.has);
+  const irrigated = (s: 0 | 1) => (fx.irrigation && R.river && R.warm[s] ? Math.max(R.growth[s], 0.7) : R.growth[s]);
+  const yearGrowth = (halfGrowth(irrigated(0)) + halfGrowth(irrigated(1))) / 2;
+  const best = (pred: (r: ResInfo) => boolean) => {
+    let id = '';
+    let v = 0;
+    for (const r of env.resInfo) if (pred(r) && (R.avail[r.id] ?? 0) > v) [v, id] = [R.avail[r.id], r.id];
+    return { id, v };
+  };
+  const workable = (r: ResInfo) => canWork(c.has, r.source, r.id);
+  const crop = best((r) => r.food && r.source === 'Farmed' && workable(r));
+  const fish = best((r) => r.food && r.source === 'Fished');
+  const herd = best((r) => r.food && r.source === 'Herded' && workable(r));
+  const cf = c.cfx;
+  const FARM = RATE.Farmed * fx.farm * (cf?.farm ?? 1);
+  const FISH = RATE.Fished * fx.fish * (cf?.fish ?? 1);
+  const HERD = RATE.Herded * fx.herd * (cf?.herd ?? 1);
+  const HUNT = cf?.hunt ?? 1;
+  // Wild plants in reach this month (shared with the families and tribes there).
+  let pool = 0;
+  for (const k of R.cells) pool += c.left[k] * R.share;
+  let gameStock = 0;
+  for (const b of env.beastInfo) {
+    if (b.water) continue;
+    const D = sim.beasts[b.id];
+    for (const k of R.cells) gameStock += D[k] * b.meat * env.cellArea * R.share * 0.06 * b.catchRate;
+  }
+  type Job = { key: string; y: number; cap: number };
+  const jobs: Job[] = [];
+  const wideKm2 = R.cells.length * env.cellArea * R.share;
+  const landKm2 = wideKm2 * fk;
+  let fieldCap = landKm2 * crop.v * 2;
+  if (fk < 1 && crop.id && yearGrowth > 0) {
+    const fl = fieldLand(env, st, c.fieldKm!, c.cellsNear);
+    const ft = foodTechFrom(c.has);
+    const perKm2 = 100 * fl.arable * netYield(ft.irrigation && R.river ? fl.wet : fl.fert, ft);
+    fieldCap = (perKm2 * fieldRings(c.fieldEdge ?? 0, c.fieldKm!)) / Math.max(1e-6, FARM * crop.v * yearGrowth);
+  }
+  const pasture = 0.5 + 0.5 * Math.min(1, Math.max(R.growth[0], R.growth[1]) * 2);
+  if (crop.id && yearGrowth > 0) jobs.push({ key: `farm:${crop.id}`, y: FARM * crop.v * yearGrowth, cap: Math.max(10, fieldCap) });
+  if (fish.id) jobs.push({ key: `fish:${fish.id}`, y: FISH * fish.v, cap: Math.max(10, 40 + wideKm2 * 0.05) });
+  if (herd.id) jobs.push({ key: `herd:${herd.id}`, y: HERD * herd.v * pasture, cap: Math.max(10, wideKm2 * herd.v * 0.5) });
+  jobs.push({ key: 'gather', y: 1.2, cap: Math.max(1, pool / 1.2) });
+  jobs.push({ key: 'hunt', y: 1.5 * HUNT, cap: Math.max(1, gameStock / 1.5) });
+  const count: Record<string, number> = {};
+  const crowd = (key: string, n: number) => {
+    const j = jobs.find((q) => q.key === key);
+    return j ? n / (1 + n / j.cap) : n;
+  };
+  // Food: enough to eat, and a little over (its county's market takes the rest).
+  const chunk = Math.max(1, Math.round(W / 50));
+  let planned = 0;
+  let foodWorkers = 0;
+  const target = need * 1.15;
+  while (planned < target && foodWorkers + chunk <= W * foodMax) {
+    let bj: Job | null = null;
+    let bm = 0;
+    for (const j of jobs) {
+      const m = j.y / Math.pow(1 + (count[j.key] ?? 0) / j.cap, 2);
+      if (m > bm) [bm, bj] = [m, j];
+    }
+    if (!bj || bm < 0.05) break;
+    count[bj.key] = (count[bj.key] ?? 0) + chunk;
+    planned += bm * chunk;
+    foodWorkers += chunk;
+  }
+  // Needs, then a role its county gave it, then the best of what its land offers.
+  let free = W - foodWorkers;
+  const rateOf = (r: ResInfo) => (r.source === 'Herded' || r.source === 'Hunted' || !workable(r) ? 0 : (RATE[r.source] ?? 0.5) * fx.craft * (cf?.craft ?? 1) * (r.source === 'Mined' || r.source === 'Quarried' ? cf?.mine ?? 1 : 1));
+  for (const nd of NEEDS) {
+    const want = nd.per * pop;
+    const pick = best((r) => !r.food && nd.match(r) && rateOf(r) > 0);
+    if (!pick.id || free <= 0) continue;
+    const n = Math.min(free, Math.ceil((want * 1.2) / (rateOf(resInfoOf(env, pick.id)!) * pick.v)));
+    count[pick.id] = (count[pick.id] ?? 0) + n;
+    free -= n;
+  }
+  if (e.focus && free > 0) {
+    const r = resInfoOf(env, e.focus);
+    if (r && rateOf(r) > 0 && (R.avail[r.id] ?? 0) > 0.01) {
+      const n = Math.floor(free * 0.4);
+      count[r.id] = (count[r.id] ?? 0) + n;
+      free -= n;
+    }
+  }
+  if (free > 0) {
+    const value = (r: ResInfo) => (r.category === 'Metal' || r.category === 'Gem' || r.category === 'Luxury' ? 2 : 1);
+    const offers = env.resInfo
+      .filter((r) => !r.food && rateOf(r) > 0 && (R.avail[r.id] ?? 0) > 0.05)
+      .map((r) => ({ r, w: R.avail[r.id] * rateOf(r) * value(r) }))
+      .sort((a, b) => b.w - a.w)
+      .slice(0, 5);
+    const total = offers.reduce((n, o) => n + o.w, 0);
+    for (const o of offers) {
+      const n = Math.floor((free * o.w) / total);
+      if (n > 0) count[o.r.id] = (count[o.r.id] ?? 0) + n;
+    }
+  }
+  // The rates: what its workers make in an average month.
+  const rates: Record<string, number> = {};
+  const add = (id: string, v: number) => {
+    if (v > 0) rates[id] = (rates[id] ?? 0) + v;
+  };
+  for (const [key, n] of Object.entries(count)) {
+    if (n <= 0) continue;
+    if (key.startsWith('farm:')) add(key.slice(5), crowd(key, n) * FARM * crop.v * yearGrowth);
+    else if (key.startsWith('fish:')) add(key.slice(5), crowd(key, n) * FISH * fish.v * 0.95);
+    else if (key.startsWith('herd:')) {
+      const v = crowd(key, n) * HERD * herd.v * pasture;
+      add(key.slice(5), v);
+      add('leather', v * 0.06 * fx.hides);
+      if (R.avail.wool) add('wool', v * 0.05);
+    } else if (key === 'gather') add(WILD, crowd(key, n) * 1.2);
+    else if (key === 'hunt') {
+      const v = crowd(key, n) * 1.5 * HUNT;
+      add('game', v);
+      add('leather', v * 0.04 * fx.hides);
+      if (R.avail.furs) add('furs', v * 0.03);
+    } else {
+      const r = resInfoOf(env, key);
+      if (r) add(key, n * rateOf(r) * (R.avail[key] ?? 0));
+    }
+  }
+  e.jobs = count;
+  e.rates = rates;
+  e.cropId = crop.id && count[`farm:${crop.id}`] ? crop.id : '';
+  e.farmers = crop.id ? count[`farm:${crop.id}`] ?? 0 : 0;
+  e.scan = { day: sim.day, pop, tier: st.tier ?? 0, techs: st.techs?.length ?? 0, besieged: !!st.besieged };
+  e.rescan = false;
+}
+
+/** Whether a settlement's conditions have changed enough that its rates must be set again. */
+export function needsRescan(st: Settlement, pop: number): boolean {
+  const e = st.economy;
+  if (!e?.rates || !e.scan || e.rescan) return true;
+  const s = e.scan;
+  return Math.abs(pop - s.pop) > s.pop * RESCAN_POP || (st.tier ?? 0) !== s.tier || (st.techs?.length ?? 0) !== s.techs || !!st.besieged !== s.besieged;
+}
+
+/**
+ * A settlement's month on the county ledger: its rates applied (set once; scanned again only when
+ * its conditions change), wild food and game taken from the land, a good or bad harvest year on its
+ * crops, then spoiling, eating and its needs. Returns how well it was fed.
+ */
+export function ledgerMonth(c: MonthContext): number {
+  const { sim, env, st } = c;
+  const pop = c.pop ?? st.pop;
+  if (needsRescan(st, pop)) scanRates(c);
+  const e = st.economy!;
+  const R = reachOf(env, st, c.r, c.cellsNear, c.reachKey);
+  const need = pop * c.need;
+  const fx = techEffects(c.has);
+  const S = e.stores;
+  const made: Record<string, number> = {};
+  const add = (id: string, v: number) => {
+    if (v <= 0) return;
+    S[id] = (S[id] ?? 0) + v;
+    made[id] = (made[id] ?? 0) + v;
+  };
+  const year = cropYear(env, st.x, st.y, c.year);
+  for (const [id, v] of Object.entries(e.rates ?? {})) {
+    if (id === WILD) {
+      // Wild plants: what the land still has this month.
+      let got = 0;
+      for (const k of R.cells) {
+        if (got >= v) break;
+        const take = Math.min(c.left[k] * R.share, v - got);
+        c.left[k] -= take;
+        got += take;
+      }
+      add(WILD, got);
+    } else if (id === 'game') {
+      let got = 0;
+      for (const b of env.beastInfo) {
+        if (b.water || got >= v) continue;
+        const D = sim.beasts[b.id];
+        for (const k of R.cells) {
+          if (got >= v) break;
+          const stock = D[k] * b.meat * env.cellArea * R.share;
+          if (stock <= 0) continue;
+          const take = Math.min(stock * 0.06 * b.catchRate, v - got);
+          got += take;
+          D[k] = Math.max(0, D[k] - take / (b.meat * env.cellArea * Math.max(R.share, 1e-6)));
+          markThinned(sim, b.id, k);
+        }
+      }
+      add('game', got);
+    } else add(id, v * (id === e.cropId ? year : 1));
+  }
+  if (e.cropId) e.harvest = { units: (e.rates?.[e.cropId] ?? 0) * 12 * year, year, day: sim.day };
+  const eaten = eatAndKeep(env, e, R, pop, need, fx, c.cfx);
   e.made = made;
   return need > 0 ? eaten / need : 1;
 }

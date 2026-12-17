@@ -424,6 +424,17 @@ export interface Economy {
   away?: number;
   /** Trade over the last year, in worth: sent out and brought in. */
   traded?: { out: number; in: number; caravans: number; since: number };
+  /**
+   * Its section of the county ledger (REDESIGN.md, "Counties", step 4): what it makes in a month,
+   * set once by a scan and kept until its conditions change (`scan`: what they were set for; `rescan`:
+   * set them again), a role its county gave it (`focus`: a good), and what it has earned selling to
+   * its neighbours.
+   */
+  rates?: Record<string, number>;
+  scan?: { day: number; pop: number; tier: number; techs: number; besieged: boolean };
+  rescan?: boolean;
+  focus?: string;
+  wealth?: number;
 }
 
 /** A caravan: traders (and their pack animals) carrying goods to another settlement, bartering there, and coming home. */
@@ -722,6 +733,8 @@ export interface SimState {
   blendYears?: Record<string, number>;
   /** Provinces the author has locked (by province id): their people stay as they are, neither growing, dying back nor spreading. */
   provLock?: Record<string, boolean>;
+  /** The counties' books (ledger.ts), by county key ("province id:county"): the county's market takings, its standing deals, and its shortages. */
+  ledger?: Record<string, import('./ledger').CountyBook>;
   /** Provinces whose capacity the author has set (by province id): how many people, all races together, its land feeds. */
   provCap?: Record<string, number>;
   /** Each farmed province's village sites (by province id; rural.ts). */

@@ -75,6 +75,7 @@ export interface PackedSim {
   blendYears?: SimState['blendYears'];
   provLock?: SimState['provLock'];
   provCap?: SimState['provCap'];
+  ledger?: SimState['ledger'];
 }
 
 function runs(values: ArrayLike<number>): number[] {
@@ -126,6 +127,7 @@ export function packSim(sim: SimState, env: Env | null): PackedSim {
     ...(sim.blendYears && Object.keys(sim.blendYears).length ? { blendYears: sim.blendYears } : {}),
     ...(sim.provLock && Object.keys(sim.provLock).length ? { provLock: sim.provLock } : {}),
     ...(sim.provCap && Object.keys(sim.provCap).length ? { provCap: sim.provCap } : {}),
+    ...(sim.ledger && Object.keys(sim.ledger).length ? { ledger: sim.ledger } : {}),
     ...(sim.country ? { country: Object.fromEntries(Object.entries(sim.country).map(([k, ps]) => [k, ps.map((q) => ({ ...q, n: Math.round(q.n * 10) / 10 }))])) } : {}),
     day: sim.day,
     seed: sim.seed,
@@ -285,6 +287,7 @@ export function unpackSim(p: PackedSim, env: Env): SimState | null {
     ...(p.blendYears && typeof p.blendYears === 'object' ? { blendYears: p.blendYears } : {}),
     ...(p.provLock && typeof p.provLock === 'object' ? { provLock: p.provLock } : {}),
     ...(p.provCap && typeof p.provCap === 'object' ? { provCap: p.provCap } : {}),
+    ...(p.ledger && typeof p.ledger === 'object' ? { ledger: p.ledger } : {}),
     events: Array.isArray(p.events) ? p.events : [],
     setup: Array.isArray(p.setup) ? p.setup : [],
     ...prov,

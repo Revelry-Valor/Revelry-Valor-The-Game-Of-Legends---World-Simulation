@@ -10,6 +10,9 @@ import type { Library } from '../src/core/library';
 import { buildEnv, type Env } from '../src/sim/env';
 import { addDawnCity, makeRoom, newSim } from '../src/sim/sim';
 import { countyProduction, countyUse, roomOfTier, settlementMakes, spotFor } from '../src/sim/countyroom';
+import { countyKey, countyQuarter, dealsMonth, MARKET_FEE } from '../src/sim/ledger';
+import { needsRescan, resInfoOf } from '../src/sim/economy';
+import type { Economy } from '../src/sim/state';
 
 const settings = defaultSettings({ widthKm: 3000, heightKm: 2000, northLatitude: 45, seed: 12 });
 const surface: Surface = { strokes: [], nextId: 1 };
@@ -172,4 +175,82 @@ describe('resources by county (step 4)', () => {
     const made = countyProduction(sim, env).get(c.index)!;
     expect(made).toEqual({ timber: 180, stone: 24, wheat: 500 });
   }, 120000);
+});
+
+describe('the county ledger and market (step 4, stage 1)', () => {
+  let env: Env;
+  let lib: Library;
+  beforeAll(() => {
+    lib = defaultLibrary();
+    env = buildEnv(computeClimate(surface, settings), lib, surface, pm);
+  }, 120000);
+  const two = () => {
+    const cm = countiesOf(pm);
+    const c = cm.counties.find((q) => q.room >= 4 && Math.abs(q.x - 1500) < 500)!;
+    const sim = newSim(env, 9);
+    const human = lib.species.find((s) => s.name === 'Human')!.races[0].id;
+    const a = addDawnCity(sim, env, lib, human, c.spots[0], c.spots[1], 300)!;
+    const b = { ...a, id: sim.nextId++, name: 'Low', kind: 'village' as const, holyTo: [] as string[], x: c.spots[2], y: c.spots[3], pop: 200, fed: 1, economy: { stores: {}, jobs: {}, made: {}, crop: 0, cropId: '', harvest: null, comfort: 1, rates: {}, scan: { day: 0, pop: 200, tier: 0, techs: 0, besieged: false } } as Economy };
+    sim.settlements.push(b);
+    a.economy = { stores: { grain: 5000, timber: 400 }, jobs: {}, made: {}, crop: 0, cropId: '', harvest: null, comfort: 1, rates: { grain: 600, timber: 60 }, scan: { day: 0, pop: 300, tier: 0, techs: 0, besieged: false } };
+    return { c, sim, a, b };
+  };
+  const quarter = (sim: ReturnType<typeof newSim>, best = () => ({ id: '', v: 0 }), log: string[] = []) => countyQuarter(sim, env, () => 1, best, (t) => log.push(t));
+
+  it('sets a settlement’s rates once, and keeps them month to month until its conditions change', () => {
+    const { a } = two();
+    expect(needsRescan(a, 300)).toBe(false);
+    expect(needsRescan(a, 380)).toBe(true);
+    a.besieged = { by: 1, since: 0 };
+    expect(needsRescan(a, 300)).toBe(true);
+    a.besieged = undefined;
+    a.economy!.rescan = true;
+    expect(needsRescan(a, 300)).toBe(true);
+  });
+
+  it('makes standing deals between a county’s settlements, value for value, the county taking its tenth', () => {
+    const { c, sim, a, b } = two();
+    quarter(sim);
+    const book = sim.ledger![countyKey(env, c.index)];
+    const deal = book.deals.find((d) => d.from === a.id && d.to === b.id)!;
+    expect(deal).toBeDefined();
+    expect(resInfoOf(env, deal.good)!.food).toBe(true);
+    const before = a.economy!.stores[deal.good];
+    dealsMonth(sim);
+    expect(b.economy.stores[deal.good]).toBeCloseTo(deal.perMonth, 3);
+    expect(a.economy!.stores[deal.good]).toBeCloseTo(before - deal.perMonth, 3);
+    expect(book.wealth).toBeGreaterThan(0);
+    // Paid in coin here (the buyer has nothing the seller lacks): the seller earns, the county its fee.
+    expect(a.economy!.wealth!).toBeCloseTo(deal.perMonth * deal.price * (1 - MARKET_FEE), 3);
+    expect(book.wealth).toBeCloseTo(deal.perMonth * deal.price * MARKET_FEE, 3);
+    // It runs month after month until the next check.
+    dealsMonth(sim);
+    expect(b.economy.stores[deal.good]).toBeCloseTo(deal.perMonth * 2, 3);
+  });
+
+  it('ends a deal at once when the seller is lost, and the buyer looks again', () => {
+    const { c, sim, a, b } = two();
+    quarter(sim);
+    const book = sim.ledger![countyKey(env, c.index)];
+    expect(book.deals.length).toBeGreaterThan(0);
+    b.economy.rescan = false;
+    a.ruined = true;
+    dealsMonth(sim);
+    expect(book.deals).toHaveLength(0);
+    expect(b.economy.rescan).toBe(true);
+  });
+
+  it('gives the best-placed settlement a role when its county goes short of a need two quarters running', () => {
+    const { sim, a, b } = two();
+    // No one has fuel, and the market can't find it.
+    const log: string[] = [];
+    const best = () => ({ id: 'timber', v: 0.5 });
+    a.economy!.rates = { grain: 600 };
+    a.economy!.stores = { grain: 5000 };
+    quarter(sim, best, log);
+    expect(a.economy!.focus).toBeUndefined();
+    quarter(sim, best, log);
+    expect([a.economy!.focus, b.economy.focus as string | undefined]).toContain('timber');
+    expect(log.some((t) => /has taken up/.test(t))).toBe(true);
+  });
 });

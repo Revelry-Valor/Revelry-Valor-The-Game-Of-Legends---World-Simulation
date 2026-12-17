@@ -1670,6 +1670,38 @@ The author's hand, in the Peoples tab's Add tool (setting up or running):
 On the stand-in world over 220 years the province model came out close to the per-point one: 361,000 in the countryside against 308,000, 396 settlements against 383, 281 farm villages against 279, at much the same speed.
 
 **Built: step 4, first part, resources by county** (`sim/countyroom.ts` `settlementMakes`, `countyProduction`; `ui/peoples.ts`). Each settlement's production in a year (a month's making, twelve times over, and its harvest) is gathered by county: each settlement keeps its own, and the county holds the sum. The Peoples tab's cursor readout gives the county under it: its settlements and farm villages, the room they use of its room, and what it produces in a year (its six biggest goods).
+
+### The county economy (agreed with the designer)
+
+The county holds the market's books, kept by settlement, so each settlement has its own section and its own character: the iron town's iron is in its section of the county market. A town that buys iron from it pays the iron town, and the county takes its fee too.
+
+- **Set once, not reckoned every month.** When a settlement starts a harvest or a trade, it sets how much it makes a month, from how long the work takes on average. It then makes that each month without checking.
+- **Rescanning.** A settlement looks again only when something big happens: its people change by more than a quarter, it changes size, learns a technology, is besieged or freed, loses a supplier, or goes hungry.
+- **Supply and demand.** A county short of a good for a while has one of its settlements take it up.
+- **Checks.** A market check each quarter (deals made, kept or ended), and a review each year (harvest, taxes, lords' orders).
+- **Deals.** Trades are value for value and last until a check decides to stop or change them. Long-distance traders keep standing routes the same way.
+- **Lords.** Taxes go up the chain each year: knight (town) → baron (county) → count → duke → king, a tenth at each level, which a lord's nature can push between 10% and 60%. The ruler grants land to lords, who grant it on down to counties: at the start to family and favourites, conquered land to the generals who took it, a dead holder's land to the heir by the succession law or back to the lord. A lord's nature steers their orders (rich in iron and iron sells well: work iron and trade for the rest). Titles follow the government and culture.
+- **The market fee** is 10% of what changes hands.
+
+Work order:
+1. The county ledger and market.
+2. Trade links between counties, through the settlement on the road; standing routes.
+3. Lords and the court: the chain of land, taxes, natures and orders.
+4. Sieges, roads and technology moved onto the ledger.
+5. Cards and the log at lore level.
+6. Roads within and between counties.
+7. Culture, faith and language by province, like races.
+
+**Built: stage 1, the county ledger** (`sim/ledger.ts`; `sim/economy.ts` `scanRates`, `needsRescan`, `ledgerMonth`; `sim/sim.ts`; saved as `ledger`). With counties, settlements no longer reckon their jobs every month.
+
+- **Rates.** A settlement's scan puts its people to work: food first, up to what it needs and a little over, with less from each extra hand; then its needs (tools, cloth and the like); then a good its county has asked it to take up; then its best five offers. The result is a monthly rate for each good, which it then makes every month (the wild plants and game come off the land, and the harvest follows the year's weather).
+- **Rescans** happen only on the big events above. Monthly, it eats, keeps, and spoils as before.
+- **County books.** Each county keeps a book: its takings, its deals, and the goods it has been short of. The settlements' stores are their sections.
+- **The quarterly check.** Hungry settlements rescan. Deals are reviewed. A settlement short of food or a need buys from one in its county with some to spare, at a price that rises with how short it is. It pays in a good the seller lacks if it has six months of it, else in coin. The county takes 10%. Deals run every month until a check ends them; a seller that is gone or can't supply ends its deal, and the buyer rescans. A good short two quarters running is taken up by the settlement best placed for it ("… has taken up iron for its county, short of it.").
+- **Without counties** (tests, layers) the old monthly budget holds.
+
+On the stand-in world over 220 years: 386 settlements (396 before), 334,000 in the countryside (361,000), and 199,000 in the settlements (124,000), with everyone fed at about 0.97 and no ruins. Some 450 to 680 deals are standing in later years, and a few hundred settlements take up a good each decade. It runs about a fifth faster.
+
 ### 8.2 Species, races and the creator
 - **Species** set the biological base: the environments they live best in, and fixed traits.
 - **Races** are the individual peoples within a species, each a variation on the species, with its own preferences and traits.

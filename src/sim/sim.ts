@@ -18,7 +18,8 @@ import { bindProvinces, claimNear, heldArea, holderOf, provAt, provinceSpan, pro
 import { landCell, PLANT_K, type Env } from './env';
 import { attraction, hardBirths, hardDeaths, type Wants } from './attraction';
 import { adaptYear } from './adapt';
-import { economyMonth, forgetReach, newEconomy } from './economy';
+import { economyMonth, forgetReach, ledgerMonth, newEconomy } from './economy';
+import { countyQuarter, dealsMonth } from './ledger';
 import { caravansDay, tradeMonth, type TradeContext } from './trade';
 import { WAYS, waysYear } from './ways';
 import { markThinned, thinned } from './thinned';
@@ -32,7 +33,7 @@ import { ensureRealm, govOf, LAND_ENFORCE, nationsYear, tribalRule } from './nat
 import { diplomacyFactor, exchangePartners, hasPact, noteAttack, politicsYear, spiesDay } from './politics';
 import { championMight, faithHostility, faithLoyalty, faithYear } from './faith';
 import { armiesDay, warsMonth, warsYear, type WarContext } from './wars';
-import { armsMight, canSettle, clanKnows, hasArchive, knows, outlook, techYear, wallsMight, type TechContext } from './tech';
+import { armsMight, canSettle, canWork, clanKnows, hasArchive, knows, outlook, techYear, wallsMight, type TechContext } from './tech';
 import { traitsYear } from './traits';
 import { addFarmFood, farmLayer, farmYear, isFarmed, sitesYear, type RuralContext, type VillageSite } from './rural';
 import { arableAt, fertilityAt } from './food';
@@ -1231,6 +1232,26 @@ function monthly(sim: SimState, env: Env, lib: Library, info: Info): void {
   // Towns: and with the food they draw from the provinces they reach (catchment.ts), a month's share into their stores.
   // Food from outside: rent and tax, and what the country sells at market for the town's goods (catchment.ts).
   for (const st of sim.settlements) if (st.imports && !st.ruined && st.economy) deliverMonth(env, st, info(st)?.need ?? 1);
+  // The counties' standing deals (ledger.ts); each quarter, their markets meet.
+  if (env.pmap) {
+    dealsMonth(sim);
+    if (sim.day % (DAYS_PER_MONTH * 3) === 0) {
+      countyQuarter(sim, env, (st) => info(st)?.need ?? 1, (st, match) => {
+        // Where round it the land is best for a good of that kind, and it knows how.
+        let id = '';
+        let v = 0;
+        const near = cellsNear(env, st.x, st.y, 20).filter((c) => env.land[c]);
+        for (const r of env.resInfo) {
+          if (!match(r) || r.food || !canWork((t) => knows(lib, st, t), r.source, r.id)) continue;
+          const A = env.res[r.id];
+          if (!A) continue;
+          const avg = near.reduce((n, k) => n + A[k], 0) / Math.max(1, near.length);
+          if (avg > v) [v, id] = [avg, r.id];
+        }
+        return { id, v };
+      }, (text, x, y) => log(sim, text, x, y));
+    }
+  }
   const lc = layerContext(sim, env, lib);
   // Towns and their joined villages (REDESIGN.md 8.0): the towns first, each working and eating as
   // one with its villages; then the villages, fed as their town is.
@@ -1259,7 +1280,8 @@ function monthly(sim: SimState, env: Env, lib: Library, info: Info): void {
       const near = mine.length
         ? () => [...new Set([st, ...mine].flatMap((q) => cellsNear(env, q.x, q.y, R)))]
         : (x: number, y: number, r: number) => cellsNear(env, x, y, r);
-      st.fed = economyMonth({ sim, env, st, need: ri.need, workShare: ri.workShare * (st.besieged ? 0.25 : 1), r: st.besieged ? Math.min(R, 3) : R, cellsNear: near, left, summer: localSummerAt(env, st.x, st.y, sim.day), wasSummer: localSummerAt(env, st.x, st.y, sim.day - DAYS_PER_MONTH), has: (id) => knows(lib, st, id), cfx: raceFx(ri, townFx(sim, st)), monthsLeft: monthsLeft(env, st.x, st.y, sim.day), south: env.lat[Math.max(0, landCell(env, st.x, st.y))] < 0, year: Math.floor(sim.day / DAYS_PER_YEAR), ...(drawsFood(st) && tierOf(st) >= MARKET && !st.besieged ? { fieldKm: TIERS[tierOf(st)].footprint + TOWN_FIELDS_KM, fieldEdge: TIERS[tierOf(st)].footprint, farmShare: farmShareOf(st, st.pop * ri.need) } : {}), ...(mine.length ? { pop: st.pop + mine.reduce((n, q) => n + q.pop, 0), reachKey: mine.map((q) => q.id).join(',') } : {}) });
+      // With counties, each settlement's section of its county's ledger: rates set once, applied month by month (economy.ts).
+      st.fed = (env.pmap && !st.layer ? ledgerMonth : economyMonth)({ sim, env, st, need: ri.need, workShare: ri.workShare * (st.besieged ? 0.25 : 1), r: st.besieged ? Math.min(R, 3) : R, cellsNear: near, left, summer: localSummerAt(env, st.x, st.y, sim.day), wasSummer: localSummerAt(env, st.x, st.y, sim.day - DAYS_PER_MONTH), has: (id) => knows(lib, st, id), cfx: raceFx(ri, townFx(sim, st)), monthsLeft: monthsLeft(env, st.x, st.y, sim.day), south: env.lat[Math.max(0, landCell(env, st.x, st.y))] < 0, year: Math.floor(sim.day / DAYS_PER_YEAR), ...(drawsFood(st) && tierOf(st) >= MARKET && !st.besieged ? { fieldKm: TIERS[tierOf(st)].footprint + TOWN_FIELDS_KM, fieldEdge: TIERS[tierOf(st)].footprint, farmShare: farmShareOf(st, st.pop * ri.need) } : {}), ...(mine.length ? { pop: st.pop + mine.reduce((n, q) => n + q.pop, 0), reachKey: mine.map((q) => q.id).join(',') } : {}) });
     }
     // On another layer: less from the land below, and what the layer itself grows (layers.ts).
     if (st.layer && !town) {
