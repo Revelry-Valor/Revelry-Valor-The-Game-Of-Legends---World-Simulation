@@ -735,6 +735,8 @@ export interface SimState {
   provLock?: Record<string, boolean>;
   /** The counties' books (ledger.ts), by county key ("province id:county"): the county's market takings, its standing deals, and its shortages. */
   ledger?: Record<string, import('./ledger').CountyBook>;
+  /** Standing trades between counties' gates (ledger.ts `TradeLink`, trade.ts). */
+  links?: import('./ledger').TradeLink[];
   /** Provinces whose capacity the author has set (by province id): how many people, all races together, its land feeds. */
   provCap?: Record<string, number>;
   /** Each farmed province's village sites (by province id; rural.ts). */

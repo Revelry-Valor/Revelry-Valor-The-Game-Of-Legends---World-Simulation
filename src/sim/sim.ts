@@ -20,7 +20,7 @@ import { attraction, hardBirths, hardDeaths, type Wants } from './attraction';
 import { adaptYear } from './adapt';
 import { economyMonth, forgetReach, ledgerMonth, newEconomy } from './economy';
 import { countyQuarter, dealsMonth } from './ledger';
-import { caravansDay, tradeMonth, type TradeContext } from './trade';
+import { caravansDay, linksYear, tradeMonth, type TradeContext } from './trade';
 import { WAYS, waysYear } from './ways';
 import { markThinned, thinned } from './thinned';
 import { cultureFx, cultureOf, cultureYear, ensureCulture, leanAt, leansOf, localYear, note, pushes, townFx, traditionsHere, type CultureFx, type Leans } from './culture';
@@ -1412,6 +1412,8 @@ function hostility(sim: SimState, lib: Library, t: Tribe, e: { species: string; 
 }
 
 function yearly(sim: SimState, env: Env, lib: Library, info: Info): void {
+  // The standing trades between counties reviewed, and each county's market on the road.
+  linksYear(tradeContext(sim, env, lib, info));
   for (const t of [...sim.tribes]) {
     const ri = info(t);
     if (!ri) continue;

@@ -16,6 +16,7 @@ import { farmLayer, villagesOf } from '../sim/rural';
 import { walkingNetwork } from '../sim/roads';
 import { provinceCountries, subraceFor } from '../sim/subraces';
 import { countyProduction, countyUse } from '../sim/countyroom';
+import { countyKey } from '../sim/ledger';
 import { countyAt } from '../core/counties';
 import { drawsFood, farmShareOf, surplusGoesTo } from '../sim/catchment';
 import { FARM_SHARE, INNER_RING_KM, MARKET, ringOf, tierName, tierOf, TOWN_FIELDS_KM } from '../sim/tiers';
@@ -1695,6 +1696,17 @@ export function createPeoples(d: PeoplesDeps): Peoples {
               const made = countyProduction(s, env).get(ci);
               const top = made ? Object.entries(made).sort((a, b) => b[1] - a[1]).slice(0, 6) : [];
               if (top.length) out.push({ label: 'County produces', value: `a year: ${top.map(([id, v]) => `${resInfoOf(env!, id)?.name ?? id} ${Math.round(v).toLocaleString()}`).join(', ')}` });
+              // Its market (ledger.ts): the settlement on the road, the market's takings and deals, its standing trades.
+              const book = s.ledger?.[countyKey(env, ci)];
+              const gate = book?.gate !== undefined ? s.settlements.find((q) => q.id === book.gate && !q.ruined) : undefined;
+              if (book && gate) {
+                const name = (id: number) => s.settlements.find((q) => q.id === id)?.name ?? '?';
+                const goods = (l: string[]) => l.map((id) => resInfoOf(env!, id)?.name.toLowerCase() ?? id).join(' and ') || 'whatever it can get';
+                const links = (s.links ?? []).filter((l) => l.a === gate.id || l.b === gate.id);
+                out.push({ label: 'County market', value: `${gate.name} on the road; ${book.deals.length} deal${book.deals.length === 1 ? '' : 's'} standing, ${Math.round(book.wealth).toLocaleString()} taken in fees` });
+                const what = (l: { out: string[]; back: string[] }) => (l.out.length || l.back.length ? `${goods(l.out)} for ${goods(l.back)}` : 'its goods to be chosen afresh');
+                if (links.length) out.push({ label: 'Standing trades', value: links.slice(0, 4).map((l) => `${l.a === gate.id ? 'to' : 'from'} ${name(l.a === gate.id ? l.b : l.a)}: ${what(l)}`).join('; ') + (links.length > 4 ? `; and ${links.length - 4} more` : '') });
+              }
             }
           }
         }

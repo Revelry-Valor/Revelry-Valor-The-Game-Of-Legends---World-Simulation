@@ -1,7 +1,7 @@
 import { countiesOf, countyAt } from '../core/counties';
 import { countyUse } from './countyroom';
 import { isFood, NEEDS, resInfoOf } from './economy';
-import type { Env } from './env';
+import { landCell, type Env } from './env';
 import type { ResInfo } from './env';
 import type { Settlement, SimState } from './state';
 import { baseWorth } from './trade';
@@ -44,6 +44,26 @@ export interface CountyBook {
   deals: Deal[];
   /** Quarters each need has gone short with no one to sell it. */
   short: Record<string, number>;
+  /** Its market on the road (settlement id): the one through which its trade with other counties goes. */
+  gate?: number;
+}
+
+/**
+ * A standing trade between two counties (stage 2): the gate of one sends its caravans to the gate of
+ * the other, with the same goods out and back, trip after trip, until the yearly review ends or
+ * changes it. Empty `out` or `back`: the goods are picked afresh on the next trip.
+ */
+export interface TradeLink {
+  a: number;
+  b: number;
+  out: string[];
+  back: string[];
+  since: number;
+  /** This year: trips made, and sendings or barters that came to nothing. */
+  trips: number;
+  fails: number;
+  /** Reviews in a row it went unused (two, and it ends). */
+  idle?: number;
 }
 
 /** A county's key in the books: its province's id and its place among the province's counties. */
@@ -200,4 +220,58 @@ export function countyQuarter(sim: SimState, env: Env, need: (st: Settlement) =>
 /** The county a settlement stands in (−1 none). */
 export function countyOf(env: Env, st: Settlement): number {
   return env.pmap ? countyAt(env.pmap, st.x, st.y) : -1;
+}
+
+/** Each county's settlements on the surface standing on their own (not joined to another), by county. */
+export function countyTowns(sim: SimState, env: Env): Map<number, Settlement[]> {
+  const out = new Map<number, Settlement[]>();
+  if (!env.pmap) return out;
+  for (const st of sim.settlements) {
+    if (st.ruined || !st.economy || st.partOf !== undefined || st.layer) continue;
+    const c = countyAt(env.pmap, st.x, st.y);
+    if (c < 0) continue;
+    const l = out.get(c);
+    if (l) l.push(st);
+    else out.set(c, [st]);
+  }
+  return out;
+}
+
+/** How well a settlement stands on the road: the way at its door, the trade routes through it, its size. */
+export function roadScore(sim: SimState, env: Env, st: Settlement): number {
+  const k = landCell(env, st.x, st.y);
+  const way = k >= 0 ? sim.way[k] : 0;
+  const routes = sim.routes.reduce((n, r) => n + (r.a === st.id || r.b === st.id ? 1 : 0), 0);
+  const capital = sim.clans.some((q) => q.realm?.capital === st.id);
+  return 1 + way * 3 + Math.min(5, routes) * 0.5 + (st.tier ?? 0) * 0.5 + (capital ? 1 : 0);
+}
+
+/**
+ * Each county's gate (its market on the road), by county. Chosen when a county has none (or lost it);
+ * with `review` (the yearly review) another settlement takes over only if it stands half as well
+ * again on the road. Returns the counties' gates and the changes made at the review.
+ */
+export function gatesOf(sim: SimState, env: Env, groups: Map<number, Settlement[]>, review = false): { gates: Map<number, Settlement>; changed: { county: number; from: Settlement; to: Settlement }[] } {
+  const books = (sim.ledger ??= {});
+  const gates = new Map<number, Settlement>();
+  const changed: { county: number; from: Settlement; to: Settlement }[] = [];
+  for (const [ci, towns] of groups) {
+    const key = countyKey(env, ci);
+    const book = (books[key] ??= { wealth: 0, deals: [], short: {} });
+    const cur = towns.find((t) => t.id === book.gate);
+    let gate = cur;
+    if (!cur || (review && towns.length > 1)) {
+      let best = towns[0];
+      let bv = -1;
+      for (const t of towns) {
+        const v = roadScore(sim, env, t);
+        if (v > bv) [best, bv] = [t, v];
+      }
+      gate = cur && best !== cur && bv < roadScore(sim, env, cur) * 1.5 ? cur : best;
+      if (cur && gate !== cur) changed.push({ county: ci, from: cur, to: gate });
+      book.gate = gate.id;
+    }
+    gates.set(ci, gate!);
+  }
+  return { gates, changed };
 }

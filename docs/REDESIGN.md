@@ -1684,8 +1684,8 @@ The county holds the market's books, kept by settlement, so each settlement has 
 - **The market fee** is 10% of what changes hands.
 
 Work order:
-1. The county ledger and market.
-2. Trade links between counties, through the settlement on the road; standing routes.
+1. The county ledger and market (built).
+2. Trade links between counties, through the settlement on the road; standing routes (built).
 3. Lords and the court: the chain of land, taxes, natures and orders.
 4. Sieges, roads and technology moved onto the ledger.
 5. Cards and the log at lore level.
@@ -1701,6 +1701,16 @@ Work order:
 - **Without counties** (tests, layers) the old monthly budget holds.
 
 On the stand-in world over 220 years: 386 settlements (396 before), 334,000 in the countryside (361,000), and 199,000 in the settlements (124,000), with everyone fed at about 0.97 and no ruins. Some 450 to 680 deals are standing in later years, and a few hundred settlements take up a good each decade. It runs about a fifth faster.
+
+**Built: stage 2, trade between counties through their markets on the road** (`sim/ledger.ts` `countyTowns`, `roadScore`, `gatesOf`, `TradeLink`; `sim/trade.ts` `linksYear`; `ui/peoples.ts`; saved as `links`, and each county's gate in its book).
+
+- **The county's market on the road.** Each county has one gate: the settlement standing best on the road, judged by the way at its door (trail, road, highway), the trade routes through it, its size, and whether it is a capital. It is chosen when the county first needs one. At the yearly review another settlement takes over only if it stands half as well again on the road; that is logged ("… has become its county's market on the road, in place of …").
+- **Only the gates trade between counties.** The county's other settlements send no caravans of their own. The gate's caravans carry what the whole county can spare. The goods are taken from its settlements by what each can spare, and the gate buys them at its own price. Each settlement earns from its share (second hand), and the county takes its 10%. The goods that come back land at the gate (first hand), and reach the rest of the county through the county market's deals. Settlements in the sky and the deep, and worlds without counties, trade as before.
+- **Standing trades.** A gate's first good trade with another county's gate becomes a standing trade: the same partner, with the same goods out and back, trip after trip, without looking about. Each gate holds one standing trade out, and any number in. Its first trip is logged ("Ford and Saltmarsh, the markets of their counties, have a standing trade: amber for copper."). A standing trade goes while it gains at all; a new one needs a clear gain.
+- **The yearly review.** A trade whose gate has changed goes to the county's new gate. A trade whose sendings or barters failed more often than they went has its goods picked afresh on the next trip. A trade unused for a year is let lie; unused a second year running, or between peoples no longer willing to trade (a grudge, a war, an embargo), or with no settlement left at the far end, it ends ("The standing trade between … and … has ended.").
+- **The readout.** The Peoples tab's cursor readout gives the county's market: its gate, its standing deals and its takings, and up to four of its standing trades.
+
+On the stand-in world over 220 years: 388 settlements (386 with stage 1 alone), 350,000 in the countryside, 163,000 in the settlements, everyone fed at about 0.97, no ruins. 147 standing trades stood at the end; about 50 to 130 begin and 60 to 120 end each decade. Ending a trade after a single unused year left only 89 standing, so a trade is let lie one idle year before it ends. The county's market changed hands only a few times in the whole run.
 
 ### 8.2 Species, races and the creator
 - **Species** set the biological base: the environments they live best in, and fixed traits.

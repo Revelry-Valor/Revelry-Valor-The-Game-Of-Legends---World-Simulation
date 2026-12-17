@@ -8,9 +8,11 @@ const SQ_KM_PER_SQ_MI = 2.589988;
 import { defaultLibrary } from '../src/core/libstore';
 import type { Library } from '../src/core/library';
 import { buildEnv, type Env } from '../src/sim/env';
-import { addDawnCity, makeRoom, newSim } from '../src/sim/sim';
+import { addDawnCity, makeRoom, newSim, raceInfo } from '../src/sim/sim';
 import { countyProduction, countyUse, roomOfTier, settlementMakes, spotFor } from '../src/sim/countyroom';
-import { countyKey, countyQuarter, dealsMonth, MARKET_FEE } from '../src/sim/ledger';
+import { countyKey, countyQuarter, countyTowns, dealsMonth, gatesOf, MARKET_FEE } from '../src/sim/ledger';
+import { caravansDay, linksYear, tradeMonth, type TradeContext } from '../src/sim/trade';
+import { landCell } from '../src/sim/env';
 import { needsRescan, resInfoOf } from '../src/sim/economy';
 import type { Economy } from '../src/sim/state';
 
@@ -252,5 +254,135 @@ describe('the county ledger and market (step 4, stage 1)', () => {
     quarter(sim, best, log);
     expect([a.economy!.focus, b.economy.focus as string | undefined]).toContain('timber');
     expect(log.some((t) => /has taken up/.test(t))).toBe(true);
+  });
+});
+
+describe('trade between counties through their markets on the road (stage 2)', () => {
+  let env: Env;
+  let lib: Library;
+  beforeAll(() => {
+    lib = defaultLibrary();
+    env = buildEnv(computeClimate(surface, settings), lib, surface, pm);
+  }, 120000);
+  const econ = (stores: Record<string, number>, pop: number): Economy => ({ stores, jobs: {}, made: {}, crop: 0, cropId: '', harvest: null, comfort: 1, rates: {}, scan: { day: 0, pop, tier: 0, techs: 0, besieged: false } });
+  /** Two neighbouring counties, two settlements in each: the first of each on the road. */
+  const world = () => {
+    const cm = countiesOf(pm);
+    const c1 = cm.counties.find((q) => q.room >= 4 && Math.abs(q.x - 1500) < 500 && q.spots.length >= 4)!;
+    const c2 = cm.counties
+      .filter((q) => q !== c1 && q.spots.length >= 4)
+      .sort((p, q) => Math.hypot(p.x - c1.x, p.y - c1.y) - Math.hypot(q.x - c1.x, q.y - c1.y))[0];
+    const sim = newSim(env, 21);
+    const human = lib.species.find((s) => s.name === 'Human')!.races[0].id;
+    const mk = (c: typeof c1, i: number, name: string) => {
+      const st = addDawnCity(sim, env, lib, human, c.spots[2 * i], c.spots[2 * i + 1], 300)!;
+      st.name = name;
+      st.holyTo = [];
+      st.fed = 1;
+      return st;
+    };
+    const g1 = mk(c1, 0, 'Ford');
+    const m1 = mk(c1, 1, 'Woodend');
+    const g2 = mk(c2, 0, 'Saltmarsh');
+    const m2 = mk(c2, 1, 'Fen');
+    for (const g of [g1, g2]) sim.way[landCell(env, g.x, g.y)] = 2;
+    g1.economy = econ({ grain: 9000, amber: 600 }, 300);
+    m1.economy = econ({ grain: 9000, amber: 600 }, 300);
+    g2.economy = econ({ grain: 9000, copper: 1500 }, 300);
+    m2.economy = econ({ grain: 9000, copper: 1500 }, 300);
+    const log: string[] = [];
+    const c: TradeContext = {
+      sim,
+      env,
+      lib,
+      info: (t) => raceInfo(lib, t.race, t.culture, sim.cultures ?? []),
+      dist: (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by),
+      passableAt: () => true,
+      cellAt: (x, y) => landCell(env, x, y),
+      rand: () => 0.5,
+      log: (t) => log.push(t),
+    };
+    return { c1, c2, sim, g1, m1, g2, m2, c, log };
+  };
+  const months = (c: TradeContext, n: number) => {
+    for (let i = 0; i < n; i++) {
+      for (let d = 0; d < 30; d++) {
+        c.sim.day++;
+        caravansDay(c);
+      }
+      tradeMonth(c);
+    }
+  };
+
+  it('makes the settlement on the road its county\u2019s market, and moves it only for one standing far better', () => {
+    const { sim, g1, m1 } = world();
+    const g = gatesOf(sim, env, countyTowns(sim, env)).gates;
+    expect([...g.values()]).toContain(g1);
+    expect([...g.values()]).not.toContain(m1);
+    // A little better on the road is not enough at the review; far better is.
+    sim.way[landCell(env, m1.x, m1.y)] = 2;
+    sim.routes.push({ a: m1.id, b: 999, trips: 1, worth: 1, last: 0 });
+    expect(gatesOf(sim, env, countyTowns(sim, env), true).changed).toHaveLength(0);
+    sim.way[landCell(env, m1.x, m1.y)] = 5;
+    const ch = gatesOf(sim, env, countyTowns(sim, env), true).changed;
+    expect(ch.map((x) => x.to)).toContain(m1);
+  });
+
+  it('trades between counties only through their markets, with what the whole county can spare, as a standing trade', () => {
+    const { sim, g1, m1, g2, m2, c, log } = world();
+    // Only the markets send caravans.
+    const senders = new Set<number>();
+    for (let i = 0; i < 3; i++) {
+      months(c, 1);
+      for (const v of sim.caravans) senders.add(v.from);
+    }
+    expect(senders.size).toBeGreaterThan(0);
+    expect([...senders].every((id) => id === g1.id || id === g2.id)).toBe(true);
+    const link = sim.links!.find((l) => l.a === g1.id || l.a === g2.id)!;
+    expect(link).toBeDefined();
+    expect([g1.id, g2.id]).toContain(link.b);
+    // The goods left from the whole county: its other settlement sold its share to the market.
+    const member = link.a === g1.id ? m1 : m2;
+    expect(member.economy!.wealth ?? 0).toBeGreaterThan(0);
+    // The caravan reaches the far market and barters; the goods back are set for the trips to come.
+    months(c, 4);
+    expect(link.back.length).toBeGreaterThan(0);
+    expect(link.trips).toBeGreaterThan(0);
+    expect(log.some((t) => /standing trade/.test(t))).toBe(true);
+    // The yearly review keeps it while it goes well.
+    sim.day = Math.max(sim.day, link.since + 400);
+    linksYear(c);
+    expect(sim.links).toContain(link);
+    expect(link.trips).toBe(0);
+  });
+
+  it('ends a standing trade at the review when it went unused two years running, or its far end is lost', () => {
+    const { sim, g1, g2, m2, c, log } = world();
+    sim.links = [{ a: g1.id, b: g2.id, out: ['amber'], back: ['copper'], since: 0, trips: 0, fails: 0 }];
+    sim.day = 400;
+    // One idle year: it is let lie.
+    linksYear(c);
+    expect(sim.links).toHaveLength(1);
+    expect(log.some((t) => /has ended/.test(t))).toBe(false);
+    // A second: it ends.
+    sim.day = 760;
+    linksYear(c);
+    expect(sim.links).toHaveLength(0);
+    expect(log.some((t) => /has ended/.test(t))).toBe(true);
+    sim.links = [{ a: g1.id, b: g2.id, out: ['amber'], back: ['copper'], since: 0, trips: 3, fails: 0 }];
+    // Its far county gone altogether (no settlement left there to take it over).
+    g2.ruined = true;
+    m2.ruined = true;
+    linksYear(c);
+    expect(sim.links).toHaveLength(0);
+  });
+
+  it('hands a standing trade to its county\u2019s new market when the old one is gone', () => {
+    const { sim, g1, m1, g2, c } = world();
+    sim.links = [{ a: g1.id, b: g2.id, out: ['amber'], back: ['copper'], since: 0, trips: 2, fails: 0 }];
+    g1.ruined = true;
+    linksYear(c);
+    expect(sim.links).toHaveLength(1);
+    expect(sim.links![0].a).toBe(m1.id);
   });
 });
