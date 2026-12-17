@@ -9,7 +9,7 @@ import { defaultLibrary } from '../src/core/libstore';
 import type { Library } from '../src/core/library';
 import { buildEnv, type Env } from '../src/sim/env';
 import { addDawnCity, makeRoom, newSim } from '../src/sim/sim';
-import { countyUse, roomOfTier, spotFor } from '../src/sim/countyroom';
+import { countyProduction, countyUse, roomOfTier, settlementMakes, spotFor } from '../src/sim/countyroom';
 
 const settings = defaultSettings({ widthKm: 3000, heightKm: 2000, northLatitude: 45, seed: 12 });
 const surface: Surface = { strokes: [], nextId: 1 };
@@ -151,4 +151,25 @@ describe('settlements on county spots, limited by room (step 2)', () => {
     expect(sim.settlements.filter((q) => !q.ruined)).toEqual([big]);
     expect(Object.values(sim.sites!).flat()).toHaveLength(0);
   });
+});
+
+describe('resources by county (step 4)', () => {
+  it('gathers what each county’s settlements produce in a year: a month’s making twelve times over, and the harvest', () => {
+    const lib = defaultLibrary();
+    const env = buildEnv(computeClimate(surface, settings), lib, surface, pm);
+    const cm = countiesOf(pm);
+    const c = cm.counties.find((q) => q.room >= 4 && Math.abs(q.x - 1500) < 500)!;
+    const sim = newSim(env, 6);
+    const human = lib.species.find((s) => s.name === 'Human')!.races[0].id;
+    const a = addDawnCity(sim, env, lib, human, c.spots[0], c.spots[1], 300)!;
+    const b = { ...a, id: sim.nextId++, kind: 'village' as const, holyTo: [], x: c.spots[2], y: c.spots[3], economy: { ...a.economy!, made: {} as Record<string, number>, harvest: null } };
+    sim.settlements.push(b);
+    a.economy!.made = { timber: 10, stone: 2 };
+    a.economy!.harvest = { units: 500, year: 1, day: 0 };
+    a.economy!.cropId = 'wheat';
+    b.economy.made = { timber: 5 };
+    expect(settlementMakes(a)).toEqual({ timber: 120, stone: 24, wheat: 500 });
+    const made = countyProduction(sim, env).get(c.index)!;
+    expect(made).toEqual({ timber: 180, stone: 24, wheat: 500 });
+  }, 120000);
 });

@@ -1668,6 +1668,8 @@ The author's hand, in the Peoples tab's Add tool (setting up or running):
 - **Saving and the readout.** Both are saved with the world (`provLock`, `provCap`) and shown in the cursor readout.
 
 On the stand-in world over 220 years the province model came out close to the per-point one: 361,000 in the countryside against 308,000, 396 settlements against 383, 281 farm villages against 279, at much the same speed.
+
+**Built: step 4, first part, resources by county** (`sim/countyroom.ts` `settlementMakes`, `countyProduction`; `ui/peoples.ts`). Each settlement's production in a year (a month's making, twelve times over, and its harvest) is gathered by county: each settlement keeps its own, and the county holds the sum. The Peoples tab's cursor readout gives the county under it: its settlements and farm villages, the room they use of its room, and what it produces in a year (its six biggest goods).
 ### 8.2 Species, races and the creator
 - **Species** set the biological base: the environments they live best in, and fixed traits.
 - **Races** are the individual peoples within a species, each a variation on the species, with its own preferences and traits.

@@ -96,3 +96,31 @@ export function spotFor(sim: SimState, env: Env, x: number, y: number, anyRoom =
   const i = nearestSpot(u.cm, c, x, y, anyRoom ? undefined : u.use[c].taken);
   return i < 0 ? null : { x: county.spots[2 * i], y: county.spots[2 * i + 1], county: c };
 }
+
+/** What a settlement produces in a year, by resource id: what it made last month (twelve times over) and its harvest. */
+export function settlementMakes(st: Settlement): Record<string, number> {
+  const out: Record<string, number> = {};
+  const e = st.economy;
+  if (!e || st.ruined) return out;
+  for (const [id, v] of Object.entries(e.made ?? {})) if (v > 0) out[id] = (out[id] ?? 0) + v * 12;
+  if (e.harvest && e.cropId && e.harvest.units > 0) out[e.cropId] = (out[e.cropId] ?? 0) + e.harvest.units;
+  return out;
+}
+
+/**
+ * Resources by county (REDESIGN.md, "Counties", step 4): what each county's settlements produce
+ * in a year, gathered together (each settlement keeps its own; the county holds the sum).
+ */
+export function countyProduction(sim: SimState, env: Env): Map<number, Record<string, number>> {
+  const out = new Map<number, Record<string, number>>();
+  if (!env.pmap) return out;
+  for (const st of sim.settlements) {
+    if (st.ruined || st.layer) continue;
+    const c = countyAt(env.pmap, st.x, st.y);
+    if (c < 0) continue;
+    const sum = out.get(c) ?? {};
+    for (const [id, v] of Object.entries(settlementMakes(st))) sum[id] = (sum[id] ?? 0) + v;
+    out.set(c, sum);
+  }
+  return out;
+}

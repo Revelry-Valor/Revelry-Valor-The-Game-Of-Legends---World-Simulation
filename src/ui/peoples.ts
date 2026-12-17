@@ -15,6 +15,8 @@ import { ALL_FOOD_TECH, foodTechFrom, provinceFood, provinceLand } from '../sim/
 import { farmLayer, villagesOf } from '../sim/rural';
 import { walkingNetwork } from '../sim/roads';
 import { provinceCountries, subraceFor } from '../sim/subraces';
+import { countyProduction, countyUse } from '../sim/countyroom';
+import { countyAt } from '../core/counties';
 import { drawsFood, farmShareOf, surplusGoesTo } from '../sim/catchment';
 import { FARM_SHARE, INNER_RING_KM, MARKET, ringOf, tierName, tierOf, TOWN_FIELDS_KM } from '../sim/tiers';
 import { cultureOf, localText, MAX_TRADITIONS } from '../sim/culture';
@@ -1682,6 +1684,19 @@ export function createPeoples(d: PeoplesDeps): Peoples {
           const key = String(env.prov.ids[pi]);
           if (s.provLock?.[key]) out.push({ label: 'Locked', value: 'by your hand: its people stay as they are' });
           if (s.provCap?.[key] !== undefined) out.push({ label: 'Capacity', value: `set by your hand: its land feeds ${s.provCap[key].toLocaleString()} people` });
+          // Its county: who stands there, the room they take, and what its settlements produce (counties.ts).
+          if (env.pmap) {
+            const ci = countyAt(env.pmap, x, y);
+            const u = ci >= 0 ? countyUse(s, env) : null;
+            if (u && ci >= 0) {
+              const cu = u.use[ci];
+              const room = u.cm.counties[ci].room;
+              out.push({ label: 'County holds', value: `${cu.towns.length} settlement${cu.towns.length === 1 ? '' : 's'} and ${cu.sites.length} farm village${cu.sites.length === 1 ? '' : 's'}; room ${Math.min(room, Math.round(cu.used))} of ${room} used` });
+              const made = countyProduction(s, env).get(ci);
+              const top = made ? Object.entries(made).sort((a, b) => b[1] - a[1]).slice(0, 6) : [];
+              if (top.length) out.push({ label: 'County produces', value: `a year: ${top.map(([id, v]) => `${resInfoOf(env!, id)?.name ?? id} ${Math.round(v).toLocaleString()}`).join(', ')}` });
+            }
+          }
         }
       }
       // A village site under the cursor (rural.ts).
