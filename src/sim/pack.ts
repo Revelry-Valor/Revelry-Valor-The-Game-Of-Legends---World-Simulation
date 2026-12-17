@@ -73,6 +73,8 @@ export interface PackedSim {
   raceHome?: SimState['raceHome'];
   subraceYears?: SimState['subraceYears'];
   blendYears?: SimState['blendYears'];
+  provLock?: SimState['provLock'];
+  provCap?: SimState['provCap'];
 }
 
 function runs(values: ArrayLike<number>): number[] {
@@ -122,6 +124,8 @@ export function packSim(sim: SimState, env: Env | null): PackedSim {
     ...(sim.raceHome ? { raceHome: sim.raceHome } : {}),
     ...(sim.subraceYears && Object.keys(sim.subraceYears).length ? { subraceYears: sim.subraceYears } : {}),
     ...(sim.blendYears && Object.keys(sim.blendYears).length ? { blendYears: sim.blendYears } : {}),
+    ...(sim.provLock && Object.keys(sim.provLock).length ? { provLock: sim.provLock } : {}),
+    ...(sim.provCap && Object.keys(sim.provCap).length ? { provCap: sim.provCap } : {}),
     ...(sim.country ? { country: Object.fromEntries(Object.entries(sim.country).map(([k, ps]) => [k, ps.map((q) => ({ ...q, n: Math.round(q.n * 10) / 10 }))])) } : {}),
     day: sim.day,
     seed: sim.seed,
@@ -279,6 +283,8 @@ export function unpackSim(p: PackedSim, env: Env): SimState | null {
     ...(p.raceHome && typeof p.raceHome === 'object' ? { raceHome: p.raceHome } : {}),
     ...(p.subraceYears && typeof p.subraceYears === 'object' ? { subraceYears: p.subraceYears } : {}),
     ...(p.blendYears && typeof p.blendYears === 'object' ? { blendYears: p.blendYears } : {}),
+    ...(p.provLock && typeof p.provLock === 'object' ? { provLock: p.provLock } : {}),
+    ...(p.provCap && typeof p.provCap === 'object' ? { provCap: p.provCap } : {}),
     events: Array.isArray(p.events) ? p.events : [],
     setup: Array.isArray(p.setup) ? p.setup : [],
     ...prov,

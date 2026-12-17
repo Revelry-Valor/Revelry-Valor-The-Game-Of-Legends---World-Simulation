@@ -292,3 +292,73 @@ describe('families sharing the wild food', () => {
     expect(A.reduce((x, y) => x + y, 0)).toBeCloseTo(B.reduce((x, y) => x + y, 0), 1);
   });
 });
+
+describe('the countryside by province (counties step 3)', () => {
+  const cellsOf = (p: number) => [...env.prov.cells.subarray(env.prov.start[p], env.prov.start[p + 1])].filter((k) => env.land[k]);
+  const mid = () => [...Array(env.prov.count).keys()].find((q) => env.prov.kind[q] === 0 && Math.abs(env.prov.x[q] - 1500) < 300 && nbsOf(q).length >= 3)!;
+  const quiet = () => {
+    const sim = newSim(env, 21);
+    for (const b of Object.keys(sim.beasts)) sim.beasts[b].fill(0);
+    return sim;
+  };
+  /** Food only in one province: a month's plants for this many people. */
+  const foodIn = (p: number, people: number) => {
+    const left = new Float32Array(env.n);
+    const cs = cellsOf(p);
+    for (const k of cs) left[k] = people / cs.length;
+    return left;
+  };
+
+  it('grows a province’s people toward what its food feeds, and holds them there', () => {
+    const p = mid();
+    const sim = quiet();
+    const D = densityOf(sim, env, 'r');
+    fill(D, p, 200);
+    const r: DensityRace = { ...race(), births: 0.06, deaths: 0.02, live: (k) => (env.prov.of[k] === p ? 1 : -1) };
+    for (let m = 0; m < 600; m++) densityMonth({ sim, env, left: foodIn(p, 1000), race: () => r });
+    expect(inP(D, p)).toBeGreaterThan(800);
+    expect(inP(D, p)).toBeLessThan(1300);
+    // Laid only over its own land.
+    for (let k = 0; k < env.n; k++) if (D[k] > 0) expect(env.prov.of[k]).toBe(p);
+  }, 300000);
+
+  it('shares a province’s food among its races by what each needs', () => {
+    const p = mid();
+    const sim = quiet();
+    fill(densityOf(sim, env, 'a'), p, 600);
+    fill(densityOf(sim, env, 'b'), p, 600);
+    const only = (k: number) => (env.prov.of[k] === p ? 1 : -1);
+    const ra: DensityRace = { ...race(), species: 's', attitude: 'Welcoming', live: only };
+    const rb: DensityRace = { ...race(), species: 's', attitude: 'Welcoming', live: only };
+    densityMonth({ sim, env, left: foodIn(p, 600), race: (id) => (id === 'a' ? ra : rb) });
+    expect(inP(sim.density!.a, p)).toBeCloseTo(inP(sim.density!.b, p), 1);
+    expect(inP(sim.density!.a, p)).toBeLessThan(600);
+  }, 120000);
+
+  it('grows or shrinks a province toward a capacity the author set, whatever its land feeds', () => {
+    const p = mid();
+    const sim = quiet();
+    const D = densityOf(sim, env, 'r');
+    fill(D, p, 2000);
+    sim.provCap = { [String(env.prov.ids[p])]: 600 };
+    const r: DensityRace = { ...race(), births: 0.06, deaths: 0.02, live: (k) => (env.prov.of[k] === p ? 1 : -1) };
+    // Plenty of food on the land, but the capacity is 600.
+    for (let m = 0; m < 240; m++) densityMonth({ sim, env, left: foodIn(p, 5000), race: () => r });
+    expect(inP(D, p)).toBeGreaterThan(450);
+    expect(inP(D, p)).toBeLessThan(800);
+  }, 300000);
+
+  it('keeps a locked province’s people as they are: no growth, no dying back, none spreading in or out', () => {
+    const p = mid();
+    const [q] = nbsOf(p);
+    const sim = quiet();
+    const D = densityOf(sim, env, 'r');
+    fill(D, p, 500);
+    fill(D, q, 5000);
+    sim.provLock = { [String(env.prov.ids[p])]: true };
+    const r: DensityRace = { ...race(), births: 0.06, deaths: 0.02 };
+    for (let m = 0; m < 24; m++) densityMonth({ sim, env, left: new Float32Array(env.n).fill(0.1), race: () => r });
+    expect(inP(D, p)).toBeCloseTo(500, 0);
+    expect(inP(D, q)).toBeLessThan(5000);
+  }, 120000);
+});

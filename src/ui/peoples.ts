@@ -260,7 +260,10 @@ export function createPeoples(d: PeoplesDeps): Peoples {
   let selectedBattle: number | null = null;
   let mode: 'select' | 'add' = 'select';
   let addRace = '';
-  let addWhat: 'tribe' | 'dawn' | 'people' = 'tribe';
+  let addWhat: 'tribe' | 'dawn' | 'people' | 'lock' | 'cap' = 'tribe';
+  /** The lock brush locks (or, begun on a locked province, unlocks) for the whole stroke; the capacity brush sets this many (0: clears it). */
+  let lockTo: boolean | null = null;
+  let addCap = 1000;
   /** The population brush: people per province, whose people they are, the provinces painted this stroke, and a count of changes (for the heat map). */
   let addPeople = 500;
   /** Set by a number of people per province, or by a density (people per square mile, times each province's area). */
@@ -298,6 +301,24 @@ export function createPeoples(d: PeoplesDeps): Peoples {
     if (p < 0 || painting.has(p)) return;
     painting.add(p);
     if (e.prov.kind[p] !== 0) return;
+    const key = String(e.prov.ids[p]);
+    if (addWhat === 'lock') {
+      // Lock (or unlock, if the stroke began on a locked province): its people stay as they are.
+      lockTo ??= !s.provLock?.[key];
+      if (lockTo) (s.provLock ??= {})[key] = true;
+      else if (s.provLock) delete s.provLock[key];
+      paintRev++;
+      d.redraw();
+      return;
+    }
+    if (addWhat === 'cap') {
+      // Its capacity: how many people its land feeds (0 clears it, back to the land's own).
+      if (addCap > 0) (s.provCap ??= {})[key] = addCap;
+      else if (s.provCap) delete s.provCap[key];
+      paintRev++;
+      d.redraw();
+      return;
+    }
     const L = lib();
     const speciesOf = (race: string) => L.species.find((sp) => sp.races.some((r) => r.id === race))?.id ?? '';
     // Which race: the chosen one, or (fitting it to the land) its race for this kind of country.
@@ -1488,6 +1509,12 @@ export function createPeoples(d: PeoplesDeps): Peoples {
           return false;
         }
       }
+      if (mode === 'add' && (addWhat === 'lock' || addWhat === 'cap')) {
+        painting = new Set();
+        lockTo = null;
+        paintAt(x, y);
+        return true;
+      }
       if (mode === 'add' && addWhat === 'people') {
         if (!addRace) {
           toast('Choose which race to add first.');
@@ -1652,6 +1679,9 @@ export function createPeoples(d: PeoplesDeps): Peoples {
             seen.add(it.label);
             out.push({ label: it.label === 'People' ? 'Province people' : it.label, value: it.value });
           }
+          const key = String(env.prov.ids[pi]);
+          if (s.provLock?.[key]) out.push({ label: 'Locked', value: 'by your hand: its people stay as they are' });
+          if (s.provCap?.[key] !== undefined) out.push({ label: 'Capacity', value: `set by your hand: its land feeds ${s.provCap[key].toLocaleString()} people` });
         }
       }
       // A village site under the cursor (rural.ts).
@@ -2458,14 +2488,20 @@ export function createPeoples(d: PeoplesDeps): Peoples {
 
     /** The map tools: select and move, or add (while running, people in provinces only). */
     const onMap = (running: boolean): (HTMLElement | null)[] => {
-      if (running) addWhat = 'people';
+      if (running && addWhat !== 'lock' && addWhat !== 'cap') addWhat = 'people';
       return [
         h('h3', {}, 'On the map'),
         choice<'select' | 'add'>('Map tool', [{ value: 'select', label: 'Select & move' }, { value: 'add', label: running ? 'Add people' : 'Add' }], mode, (v) => { mode = v; render(); }),
         mode === 'add'
           ? h('div', { class: 'group' },
-              running ? null : choice<'tribe' | 'dawn' | 'people'>('What', [{ value: 'tribe', label: 'A tribe' }, { value: 'dawn', label: 'The dawn city' }, { value: 'people', label: 'People in provinces' }], addWhat, (v) => { addWhat = v; render(); }),
-              h('div', { class: 'field' }, h('label', {}, 'Race'), h('select', { onchange: (e: Event) => { addRace = (e.target as HTMLSelectElement).value; } }, ...ok.map((o) => h('option', { value: o.race.id, selected: o.race.id === addRace }, raceName(o.race.id))))),
+              choice<'tribe' | 'dawn' | 'people' | 'lock' | 'cap'>('What', [...(running ? [] : [{ value: 'tribe' as const, label: 'A tribe' }, { value: 'dawn' as const, label: 'The dawn city' }]), { value: 'people', label: 'People in provinces' }, { value: 'lock', label: 'Lock provinces' }, { value: 'cap', label: 'Province capacity' }], addWhat, (v) => { addWhat = v; render(); }),
+              addWhat === 'lock' ? h('p', { class: 'muted small' }, 'Click a province, or drag across several, to lock them: their people stay exactly as they are (no growth, no dying back, none moving in or out). Begin on a locked province to unlock.') : null,
+              addWhat === 'cap'
+                ? h('div', {},
+                    numberField({ label: 'Capacity (people)', value: addCap, min: 0, max: 10000000, step: 100, change: (v) => { addCap = Math.max(0, Math.round(v)); } }),
+                    h('p', { class: 'muted small' }, 'Click a province, or drag across several, to set how many people its land feeds, all races together: its people grow or dwindle toward it. 0 clears it (back to what its land feeds).'))
+                : null,
+              addWhat === 'lock' || addWhat === 'cap' ? null : h('div', { class: 'field' }, h('label', {}, 'Race'), h('select', { onchange: (e: Event) => { addRace = (e.target as HTMLSelectElement).value; } }, ...ok.map((o) => h('option', { value: o.race.id, selected: o.race.id === addRace }, raceName(o.race.id))))),
               addWhat === 'tribe'
                 ? choice<'new' | 'selected'>('Clan', [{ value: 'new', label: 'A new clan' }, { value: 'selected', label: 'The selected tribe’s clan', disabled: selected === null }], addClan, (v) => { addClan = v; })
                 : null,
@@ -2489,7 +2525,7 @@ export function createPeoples(d: PeoplesDeps): Peoples {
                     choice<'nearest' | 'selected'>('Whose people', [{ value: 'nearest', label: 'The nearest clan of the race' }, { value: 'selected', label: 'The selected one’s clan', disabled: selected === null }], addPeopleClan, (v) => { addPeopleClan = v; }),
                   )
                 : null,
-              h('p', { class: 'muted small' }, addWhat === 'dawn' ? 'Click the map to set the race’s dawn city there (each race has one: if it has one already, it moves).' : addWhat === 'people' ? 'Click a province, or drag across several, to give each that density (or number) of the race living in its countryside (it replaces the race’s people already there; None clears them). They are the clan’s people, of its culture and faith, and the clan takes any province no one holds. A farming clan’s people fill the land up to what its farms feed; others live off the wild, which feeds far fewer, so the rest die back. Show the population heat map (View) to see them.' : 'Click the map to place a tribe there.'),
+              h('p', { class: 'muted small' }, addWhat === 'dawn' ? 'Click the map to set the race’s dawn city there (each race has one: if it has one already, it moves).' : addWhat === 'people' ? 'Click a province, or drag across several, to give each that density (or number) of the race living in its countryside (it replaces the race’s people already there; None clears them). They are the clan’s people, of its culture and faith, and the clan takes any province no one holds. A farming clan’s people fill the land up to what its farms feed; others live off the wild, which feeds far fewer, so the rest die back. Show the population heat map (View) to see them.' : addWhat === 'tribe' ? 'Click the map to place a tribe there.' : ''),
             )
           : h('p', { class: 'muted small' }, running ? 'Click a tribe or settlement to see it; drag it to move it by hand (a tribe’s grounds move with it; a town keeps its realm’s land, and takes any unheld land round its new place).' : 'Click a tribe or dawn city to see it; drag it to move it (a tribe’s summer and winter grounds move with it).'),
       ];

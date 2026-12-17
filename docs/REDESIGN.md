@@ -1652,6 +1652,22 @@ Steps:
 - **Farm village to market town.** It needs room for a market town (3 for its 1): free room, else the smallest farm villages of its county joining it.
 - **Spots.** Every spot now lies inside its own county (the first is the county's own point nearest its middle).
 - **Without counties** (no province map, as in older tests) the old spacing rules hold.
+
+**Built: step 3, the countryside by province** (`sim/density.ts` `provinceMonth`; `ui/peoples.ts`). With provinces, each province holds each race's families as one number; its points only show them. Each month:
+
+- **Food.** The province's food (its wild plants and farm food, and a little of its game) is shared among its races by what each needs. Game is at most each race's meat share.
+- **Growing.** Each race grows or dies back by how well fed it is and how hard its land is on it there: the climate away from home, averaged over where it lives, and dry country for pioneers. Families round a town grow faster where most of its land is round one.
+- **Showing.** Its people are laid over the points they can live on, by their food, and the plants eaten and game taken come off the province's land.
+- **Spreading and pressing.** Families spread between provinces as before (`spreadProvinces`). Races that can't live together press on each other province by province.
+- **Without provinces** (tests), the per-point model holds.
+
+The author's hand, in the Peoples tab's Add tool (setting up or running):
+
+- **Lock provinces.** Click or drag. A locked province's people stay exactly as they are: no growth, no dying back, none moving in or out. A stroke begun on a locked province unlocks.
+- **Province capacity.** How many people, all races together, a province's land feeds, in place of its own food (0 clears it); its people grow or dwindle toward it.
+- **Saving and the readout.** Both are saved with the world (`provLock`, `provCap`) and shown in the cursor readout.
+
+On the stand-in world over 220 years the province model came out close to the per-point one: 361,000 in the countryside against 308,000, 396 settlements against 383, 281 farm villages against 279, at much the same speed.
 ### 8.2 Species, races and the creator
 - **Species** set the biological base: the environments they live best in, and fixed traits.
 - **Races** are the individual peoples within a species, each a variation on the species, with its own preferences and traits.
