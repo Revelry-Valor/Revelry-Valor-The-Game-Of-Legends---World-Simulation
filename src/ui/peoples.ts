@@ -1944,6 +1944,10 @@ export function createPeoples(d: PeoplesDeps): Peoples {
       h('span', { class: 'muted' }, 'Held by '),
       chain.map((c) => `${c.title}${c.who ? ` (${NATURES[c.who.nature]?.label.toLowerCase() ?? c.who.nature}, takes ${Math.round(c.rate * 100)}%)` : ` (takes ${Math.round(c.rate * 100)}%)`}`).join(', under '),
       good ? h('span', { class: 'muted' }, `. Ordered to ${good} since year ${yearOf(order!.since)} (besides its needs and its county's role).`) : '.',
+      st.patron && st.patron.until > sim!.day
+        ? h('div', { class: 'muted' }, `Scholars are kept here by ${st.patron.by < 0 ? 'the crown' : (() => { const l = sim!.lords?.find((q) => q.id === st.patron!.by); return l ? `${l.name} of the house of ${l.house}` : 'a patron'; })()}: it learns half as fast again.`)
+        : null,
+      st.besieged ? h('div', { class: 'muted' }, 'Under siege: its county deals stand but nothing gets through, no caravans come, and it pays no taxes.') : null,
     );
   };
   /** A realm's court (court.ts): its lords from the great lords down to the counties, each with their nature and rate, set by hand. */
@@ -1964,11 +1968,11 @@ export function createPeoples(d: PeoplesDeps): Peoples {
       h('input', { type: 'number', class: 'small-num', min: String(RATE_MIN * 100), max: String(RATE_MAX * 100), step: '5', value: String(Math.round(v * 100)), 'aria-label': 'Rate (%)', title: 'What they take from those below them (10–60%)', onchange: (e: Event) => set(Number((e.target as HTMLInputElement).value) / 100) });
     return h('div', {},
       h('div', { class: 'econ-head' }, 'Its court'),
-      h('div', {}, `${rulerTitle(L, cn)} ${r.ruler.name} takes `, rateBox(r.rate ?? RATE_MIN, (v) => { r.rate = Math.max(RATE_MIN, Math.min(RATE_MAX, v)); redo(); }), `% from those below${r.taxed ? `; last year ${Math.round(r.taxed).toLocaleString()} in taxes reached the crown (${Math.round(r.treasury ?? 0).toLocaleString()} in all)` : ''}.`),
+      h('div', {}, `${rulerTitle(L, cn)} ${r.ruler.name} takes `, rateBox(r.rate ?? RATE_MIN, (v) => { r.rate = Math.max(RATE_MIN, Math.min(RATE_MAX, v)); redo(); }), `% from those below${r.taxed ? `; last year ${Math.round(r.taxed).toLocaleString()} in taxes reached the crown` : ''}${r.spent ? `, which spent ${Math.round(r.spent).toLocaleString()} on royal roads and scholars` : ''}${r.treasury !== undefined ? `; its treasury holds ${Math.round(r.treasury).toLocaleString()}` : ''}.`),
       h('div', { class: 'muted' }, [4, 3, 2, 1].map((k) => (count(k) ? `${count(k)} ${lordTitle(L, cn, k, false).toLowerCase()}${count(k) === 1 ? '' : 's'}` : '')).filter(Boolean).join(', ') || 'No lords yet: the land is given out at the next year’s court.'),
       shown.length
         ? h('ul', { class: 'econ-list court-list' }, ...shown.map(({ l, rank }) => h('li', {},
-            h('div', {}, `${lordTitle(L, cn, rank, l.female)} ${l.name}`, h('span', { class: 'muted' }, ` of the house of ${l.house}, ${Math.floor((s.day - l.born) / 360)}${l.general ? ', a general' : ''}${l.income ? `; took ${Math.round(l.income).toLocaleString()}, paid ${Math.round(l.paid ?? 0).toLocaleString()}` : ''}`)),
+            h('div', {}, `${lordTitle(L, cn, rank, l.female)} ${l.name}`, h('span', { class: 'muted' }, ` of the house of ${l.house}, ${Math.floor((s.day - l.born) / 360)}${l.general ? ', a general' : ''}${l.income ? `; took ${Math.round(l.income).toLocaleString()}, paid ${Math.round(l.paid ?? 0).toLocaleString()}` : ''}${l.spent ? `, spent ${Math.round(l.spent).toLocaleString()} on works and scholars` : ''}; worth ${Math.round(l.wealth).toLocaleString()}`)),
             h('div', { class: 'court-ctl' },
               h('select', { 'aria-label': 'Nature', onchange: (e: Event) => { setLord(s, l.id, { nature: (e.target as HTMLSelectElement).value }); redo(); } }, ...Object.entries(NATURES).map(([k, n]) => h('option', { value: k, ...(k === l.nature ? { selected: '' } : {}) }, n.label))),
               rateBox(l.rate, (v) => { setLord(s, l.id, { rate: v }); redo(); }),
@@ -1977,7 +1981,7 @@ export function createPeoples(d: PeoplesDeps): Peoples {
             ))))
         : null,
       ranked.filter((x) => x.rank >= 2).length > 12 ? h('div', { class: 'muted' }, `…and ${ranked.filter((x) => x.rank >= 2).length - 12} more.`) : null,
-      h('div', { class: 'muted' }, 'Each lord takes their rate of what those below them take in, up to the crown; people pay their own holder. A lord’s nature sets their rate (10–60%) and their orders: the greedy, ambitious and industrious have their county’s seat work the good its land is richest in; the just, generous and cautious have it grow more food when it goes short. An order is worked besides the settlement’s needs and its county’s role, never in their place. Land passes to an heir where the realm hands land down, else back to the liege; conquered land goes to the general who took it.'),
+      h('div', { class: 'muted' }, 'Each lord takes their rate of what those below them take in, up to the crown; people pay their own holder. A lord’s nature sets their rate (10–60%) and their orders: the greedy, ambitious and industrious have their county’s seat work the good its land is richest in; the just, generous and cautious have it grow more food when it goes short. An order is worked besides the settlement’s needs and its county’s role, never in their place. Lords who value learning (ambitious, industrious, just, generous, pious) spend a tenth of their wealth a year on scholars at their seat, which learns half as fast again; the crown does the same at the capital. A county’s roads and bridges take materials from all its settlements, paid for by its lord (royal roads by the crown). Land passes to an heir where the realm hands land down, else back to the liege; conquered land goes to the general who took it.'),
     );
   };
   const realmCard = (cn: Clan): HTMLElement => {

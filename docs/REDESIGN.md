@@ -1687,7 +1687,7 @@ Work order:
 1. The county ledger and market (built).
 2. Trade links between counties, through the settlement on the road; standing routes (built).
 3. Lords and the court: the chain of land, taxes, natures and orders (built).
-4. Sieges, roads and technology moved onto the ledger.
+4. Sieges, roads and technology moved onto the ledger (built).
 5. Cards and the log at lore level.
 6. Roads within and between counties.
 7. Culture, faith and language by province, like races.
@@ -1725,6 +1725,15 @@ On the stand-in world over 220 years: 388 settlements (386 with stage 1 alone), 
 - **Without counties** (no province map) there is no court.
 
 On the stand-in world over 220 years: 390 settlements, 345,000 in the countryside, 168,000 in the settlements, everyone fed at about 0.98, no ruins, at much the same speed. By the end there were 435 lords holding 37 duchies, 192 provinces, 411 counties and 17 towns; the crowns took in about 74,000 a year. Some 5 to 25 lords die each decade and 5 to 25 grants are made; a few dozen orders are given in all (mostly silk and ivory in that warm world, and food). No town was taken in war in that run, so conquest is checked by the tests.
+
+**Built: stage 4, sieges, roads and technology on the ledger** (`sim/ledger.ts`, `sim/trade.ts`, `sim/court.ts` `payWorks`, patronage; `sim/ways.ts` `payFrom`; `sim/tech.ts`; `ui/peoples.ts`).
+
+- **Sieges.** A settlement under siege is cut off. Its county deals stand, but nothing moves either way until the siege ends (they are neither paid nor ended), and it makes no new ones. No caravans reach it (those on the road turn home), and it sends none. It pays no taxes that year. When the siege lifts, it sets its work again (a rescan) and its deals go on.
+- **Roads and bridges.** A county's works are the county's. A settlement building a way (a track, road or railway, a bridge, or a year's upkeep) takes the materials from its own stores first, then up to half of what each other settlement of its county keeps. Its county's lord buys them at their worth (each settlement earns from what it gave); the crown pays for royal roads, and for works in counties the ruler holds. Lords and the crown can run into debt for them. Without counties a builder pays from its own stores as before.
+- **Learning.** Lords whose nature values learning (ambitious, industrious, just, generous and pious) keep scholars at their county's seat once they have some wealth (20). They spend a tenth of their wealth a year on it, and the seat learns and discovers half as fast again for that year. The crown does the same at the capital from its treasury. Settlements of one county, meeting at its market, teach one another as kin do (half as well again as strangers).
+- **The cards.** A lord's line on the realm card gives what they took in, paid, spent on works and scholars, and are worth. The crown's line gives what it spent and its treasury. A settlement's card says when scholars are kept there and by whom, and what a siege means for it.
+
+On the stand-in world over 220 years, against the same world before this stage: 410 settlements (390), 462,000 in the countryside (345,000), 313,000 in the settlements (168,000), with 63 cities and 51 great cities (38 and 19), everyone fed at about 0.99, no ruins. About 220 seats had scholars by the end. Technologies known rose only 4%, but the ones that feed and house people came earlier at the main towns, and that compounded into much bigger towns. No town was besieged and no road was begun in that world (it never learned to build them), so sieges and the county paying for works are checked by the tests. A first try had the scholars' year end on the very day the next year's learning came round, so they never counted; they now stay a year and a month.
 
 ### 8.2 Species, races and the creator
 - **Species** set the biological base: the environments they live best in, and fixed traits.

@@ -73,24 +73,49 @@ export function buildCost(tier: number, tech = ''): Record<string, number> {
   return WAYS[tier]?.build ?? {};
 }
 
-/** Take resources of a kind from a settlement's stores ('wood' and 'stone' take any wood or stone). Returns whether it had enough (and took it). */
-function pay(env: Env, st: Settlement, cost: Record<string, number>): boolean {
-  const S = st.economy?.stores;
-  if (!S) return false;
-  const pick = (kind: string) => Object.keys(S).filter((id) => (kind === 'wood' ? resInfoOf(env, id)?.category === 'Wood' : kind === 'stone' ? resInfoOf(env, id)?.category === 'Stone' : id === kind));
+/**
+ * Take resources of a kind ('wood' and 'stone' take any wood or stone) from a builder's stores and,
+ * on the ledger, its county's: the builder's own first, then up to half of what each of the others
+ * keeps. Returns what each gave, or null (nothing taken) if they haven't enough between them.
+ */
+export function payFrom(env: Env, builder: Settlement, others: Settlement[], cost: Record<string, number>): Map<Settlement, Record<string, number>> | null {
+  const who = [builder, ...others.filter((q) => q !== builder && q.economy && !q.ruined && !q.besieged)];
+  const pick = (S: Record<string, number>, kind: string) => Object.keys(S).filter((id) => (kind === 'wood' ? resInfoOf(env, id)?.category === 'Wood' : kind === 'stone' ? resInfoOf(env, id)?.category === 'Stone' : id === kind));
+  const share = (q: Settlement) => (q === builder ? 1 : 0.5);
   for (const [kind, amount] of Object.entries(cost)) {
-    const have = pick(kind).reduce((n, id) => n + (S[id] ?? 0), 0);
-    if (have < amount) return false;
+    let have = 0;
+    for (const q of who) {
+      const S = q.economy?.stores;
+      if (S) have += pick(S, kind).reduce((n, id) => n + Math.max(0, S[id] ?? 0), 0) * share(q);
+    }
+    if (have < amount) return null;
   }
+  const taken = new Map<Settlement, Record<string, number>>();
   for (const [kind, amount] of Object.entries(cost)) {
     let left = amount;
-    for (const id of pick(kind)) {
-      const take = Math.min(S[id], left);
-      S[id] -= take;
-      left -= take;
-      if (left <= 0) break;
+    for (const q of who) {
+      const S = q.economy?.stores;
+      if (!S || left <= 0) continue;
+      for (const id of pick(S, kind)) {
+        const take = Math.min(Math.max(0, S[id]) * share(q), left);
+        if (take <= 0) continue;
+        S[id] -= take;
+        left -= take;
+        const g = taken.get(q) ?? {};
+        g[id] = (g[id] ?? 0) + take;
+        taken.set(q, g);
+        if (left <= 0) break;
+      }
     }
   }
+  return taken;
+}
+/** A builder pays for works: from its county on the ledger (its lord or the crown buying the materials), else from its own stores. */
+function pay(c: WaysContext, st: Settlement, cost: Record<string, number>, royal = false): boolean {
+  if (!st.economy) return false;
+  const taken = payFrom(c.env, st, c.county?.(st) ?? [], cost);
+  if (!taken) return false;
+  c.paid?.(st, taken, royal);
   return true;
 }
 const scale = (c: Record<string, number>, f: number) => Object.fromEntries(Object.entries(c).map(([k, v]) => [k, v * f]));
@@ -140,6 +165,9 @@ export interface WaysContext {
   royalRoads?: [number, number][];
   /** May this settlement's realm build bridges (a settled realm, not clans and tribes)? */
   bridges?: (st: Settlement) => boolean;
+  /** On the ledger: the settlements of a builder's county (materials come from all of them), and the works paid for (court.ts `payWorks`). */
+  county?: (st: Settlement) => Settlement[];
+  paid?: (st: Settlement, taken: Map<Settlement, Record<string, number>>, royal: boolean) => void;
 }
 
 /** Each year: trails form and fade with use; keepers pay upkeep or their ways fall back; busy routes are improved. */
@@ -172,7 +200,7 @@ export function waysYear(c: WaysContext): void {
   }
   for (const [keeper, o] of owed) {
     const st = sim.settlements.find((q) => q.id === keeper && !q.ruined);
-    if (st && pay(env, st, o.cost)) continue;
+    if (st && pay(c, st, o.cost)) continue;
     // Unkept: every way it kept falls back a tier (to a trail if still walked).
     for (const k of o.cells) {
       sim.way[k] = Math.max(sim.traffic[k] >= TRAIL_FADES ? 1 : 0, sim.way[k] - 1);
@@ -242,20 +270,20 @@ function buildToward(c: WaysContext, from: Settlement, to: Settlement, kind = ''
     if (sim.way[k] < 1) continue;
     if (sim.way[k] >= best.tier) {
       // An old road over an unbridged river: bridge it when it can.
-      if (crossing(cells, i, env.fresh) && !sim.bridge?.[k] && c.bridges?.(from) && knows(lib, from, 'bridges') && pay(env, from, BRIDGE_COST)) {
+      if (crossing(cells, i, env.fresh) && !sim.bridge?.[k] && c.bridges?.(from) && knows(lib, from, 'bridges') && pay(c, from, BRIDGE_COST, !!kind)) {
         (sim.bridge ??= new Uint8Array(env.n))[k] = 1;
         built++;
         c.log(`${from.name} built a bridge on the way to ${to.name}.`, from.x, from.y);
       }
       continue;
     }
-    if (!pay(env, from, scale(buildCost(best.tier, best.tech), env.step))) break;
+    if (!pay(c, from, scale(buildCost(best.tier, best.tech), env.step), !!kind)) break;
     const first = !cells.some((q) => sim.way[q] >= best.tier);
     sim.way[k] = best.tier;
     sim.wayKeeper[k] = from.id;
     built++;
     // A river on the way: a realm that knows how bridges it (to shorten the way between its towns, draw trade, or as a pact's term).
-    if (crossing(cells, i, env.fresh) && !sim.bridge?.[k] && c.bridges?.(from) && knows(lib, from, 'bridges') && pay(env, from, BRIDGE_COST)) {
+    if (crossing(cells, i, env.fresh) && !sim.bridge?.[k] && c.bridges?.(from) && knows(lib, from, 'bridges') && pay(c, from, BRIDGE_COST, !!kind)) {
       (sim.bridge ??= new Uint8Array(env.n))[k] = 1;
       c.log(`${from.name} built a bridge on the way to ${to.name}.`, from.x, from.y);
     }

@@ -19,9 +19,9 @@ import { landCell, PLANT_K, type Env, type ResInfo } from './env';
 import { attraction, hardBirths, hardDeaths, type Wants } from './attraction';
 import { adaptYear } from './adapt';
 import { economyMonth, forgetReach, ledgerMonth, newEconomy } from './economy';
-import { countyQuarter, dealsMonth } from './ledger';
+import { countyQuarter, countyTowns, dealsMonth } from './ledger';
 import { baseWorth, caravansDay, linksYear, tradeMonth, type TradeContext } from './trade';
-import { courtYear } from './court';
+import { courtYear, payWorks } from './court';
 import { WAYS, waysYear } from './ways';
 import { markThinned, thinned } from './thinned';
 import { cultureFx, cultureOf, cultureYear, ensureCulture, leanAt, leansOf, localYear, note, pushes, townFx, traditionsHere, type CultureFx, type Leans } from './culture';
@@ -898,6 +898,7 @@ export function stepDays(sim: SimState, env: Env, lib: Library, days: number): v
 export type Info = (t: { race: string; culture: string }) => RaceInfo | null;
 
 function techContext(sim: SimState, env: Env, lib: Library): TechContext {
+  const counties = new Map<number, number>();
   return {
     sim,
     env,
@@ -919,6 +920,13 @@ function techContext(sim: SimState, env: Env, lib: Library): TechContext {
     // Knowledge exchange (politics.ts): the realms a realm shares its learning with; arms only between allies.
     exchange: (clan) => exchangePartners(sim, clan),
     allied: (a, b) => hasPact(sim, a, b, 'defence'),
+    // The ledger (court.ts): a patron's scholars, and the county's settlements teaching one another.
+    patron: (st) => (st.patron && st.patron.until > sim.day ? 1.5 : 1),
+    countyOf: (st) => {
+      let v = counties.get(st.id);
+      if (v === undefined) counties.set(st.id, (v = env.pmap && !st.layer ? countyAt(env.pmap, st.x, st.y) : -1));
+      return v;
+    },
   };
 }
 /** What a settlement or clan may come to next, with yearly chances (for the Peoples tab). */
@@ -1606,7 +1614,14 @@ function yearly(sim: SimState, env: Env, lib: Library, info: Info): void {
   villagePaths(sim, env, DAY_WALK, PATH_WEAR, (x, y) => landCell(env, x, y), (ax, ay, bx, by) => dist(env, ax, ay, bx, by));
   // Trails from use; roads and railways built, kept up, or let go; bridges by settled realms (ways.ts).
   const clanById = new Map(sim.clans.map((q) => [q.id, q]));
-  waysYear({ sim, env, lib, cellAt: (x, y) => cellOf(env, x, y), log: (text, x, y) => log(sim, text, x, y), royalRoads: [...royalRoads, ...pactRoads], bridges: (st) => !!clanById.get(st.clan) && !tribalRule(lib, clanById.get(st.clan)!) });
+  // On the ledger, works are the county's: its settlements give the materials, its lord (or the crown) pays for them (court.ts).
+  const groups = countyTowns(sim, env);
+  const countyOfTown = new Map<number, Settlement[]>();
+  for (const towns of groups.values()) for (const t of towns) countyOfTown.set(t.id, towns);
+  waysYear({
+    sim, env, lib, cellAt: (x, y) => cellOf(env, x, y), log: (text, x, y) => log(sim, text, x, y), royalRoads: [...royalRoads, ...pactRoads], bridges: (st) => !!clanById.get(st.clan) && !tribalRule(lib, clanById.get(st.clan)!),
+    ...(env.pmap ? { county: (st: Settlement) => countyOfTown.get(st.id) ?? [], paid: (st: Settlement, taken: Map<Settlement, Record<string, number>>, royal: boolean) => payWorks(sim, env, st, taken, royal) } : {}),
+  });
   // Ways fade unless they are used; routes long unused are forgotten.
   for (let k = 0; k < sim.traffic.length; k++) sim.traffic[k] *= 0.85;
   sim.routes = sim.routes.filter((r) => sim.day - r.last < DAYS_PER_YEAR * 10 && sim.settlements.some((q) => q.id === r.a && !q.ruined) && sim.settlements.some((q) => q.id === r.b && !q.ruined));

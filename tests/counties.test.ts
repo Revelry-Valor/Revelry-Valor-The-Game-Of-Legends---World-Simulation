@@ -242,6 +242,25 @@ describe('the county ledger and market (step 4, stage 1)', () => {
     expect(b.economy.rescan).toBe(true);
   });
 
+  it('suspends a besieged settlement’s deals (nothing moves, the deal stands) and makes it no new ones', () => {
+    const { c, sim, a, b } = two();
+    quarter(sim);
+    const book = sim.ledger![countyKey(env, c.index)];
+    const deal = book.deals.find((d) => d.from === a.id && d.to === b.id)!;
+    b.besieged = { by: 1, since: 0 };
+    const before = a.economy!.stores[deal.good];
+    dealsMonth(sim);
+    expect(book.deals).toContain(deal);
+    expect(a.economy!.stores[deal.good]).toBe(before);
+    expect(b.economy.stores[deal.good] ?? 0).toBe(0);
+    quarter(sim);
+    expect(book.deals).toEqual([deal]);
+    // Lifted: it goes on.
+    b.besieged = undefined;
+    dealsMonth(sim);
+    expect(b.economy.stores[deal.good]).toBeCloseTo(deal.perMonth, 3);
+  });
+
   it('gives the best-placed settlement a role when its county goes short of a need two quarters running', () => {
     const { sim, a, b } = two();
     // No one has fuel, and the market can't find it.

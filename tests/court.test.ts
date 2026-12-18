@@ -9,7 +9,9 @@ import type { Library } from '../src/core/library';
 import { buildEnv, type Env } from '../src/sim/env';
 import { addDawnCity, newSim } from '../src/sim/sim';
 import { bindProvinces, setHolder } from '../src/sim/land';
-import { chainOf, courtYear, NATURES, RATE_MAX, RATE_MIN, rateOf, setLord, type CourtContext } from '../src/sim/court';
+import { chainOf, courtYear, NATURES, PATRON_SHARE, payWorks, RATE_MAX, RATE_MIN, rateOf, setLord, type CourtContext } from '../src/sim/court';
+import { payFrom } from '../src/sim/ways';
+import { chanceOf, type TechContext } from '../src/sim/tech';
 import { countyKey } from '../src/sim/ledger';
 import { baseWorth } from '../src/sim/trade';
 import type { Clan, Economy, Settlement, SimState } from '../src/sim/state';
@@ -205,5 +207,86 @@ describe('lords and the court (stage 3)', () => {
     courtYear(ctx(sim, [], { rand: () => 0 }));
     expect(sim.lords!.some((l) => l.id === lord.id)).toBe(true);
     void countyKey;
+  });
+
+  it('takes no tax from a town under siege', () => {
+    const { sim, towns } = realm(2);
+    const town = towns.find((q) => q.name === 'Town1')!;
+    town.besieged = { by: 1, since: 0 };
+    courtYear(ctx(sim, []));
+    const key = Object.keys(sim.titles!).find((k) => k.startsWith('c:') && sim.titles![k].seat === town.id)!;
+    expect(sim.lords!.find((l) => l.id === sim.titles![key].holder)!.income).toBe(0);
+    expect(town.economy!.wealth ?? 0).toBe(0);
+  });
+
+  it('has lords who value learning keep scholars at their seat, paid from their wealth', () => {
+    const { sim, towns, cap, clan } = realm(2);
+    courtYear(ctx(sim, []));
+    const town = towns.find((q) => q.name === 'Town1')!;
+    const key = Object.keys(sim.titles!).find((k) => k.startsWith('c:') && sim.titles![k].seat === town.id)!;
+    const lord = sim.lords!.find((l) => l.id === sim.titles![key].holder)!;
+    setLord(sim, lord.id, { nature: 'idle' });
+    lord.wealth = 100;
+    town.patron = undefined;
+    courtYear(ctx(sim, []));
+    expect(town.patron).toBeUndefined();
+    setLord(sim, lord.id, { nature: 'pious' });
+    const w = (lord.wealth = 100);
+    courtYear(ctx(sim, []));
+    const kept = town.patron as Settlement['patron'];
+    expect(kept?.by).toBe(lord.id);
+    // Still kept when the next year's learning comes round.
+    expect(kept!.until).toBeGreaterThan(sim.day + 360);
+    // A tenth of what they had (after the year's taxes came in and went up).
+    expect(lord.spent).toBeCloseTo((w + lord.income! - lord.paid!) * PATRON_SHARE, 3);
+    // The crown keeps scholars at the capital.
+    clan.realm!.treasury = 500;
+    courtYear(ctx(sim, []));
+    expect(cap.patron?.by).toBe(-1);
+  });
+
+  it('learns half as fast again with a patron’s scholars, and counts the county’s settlements as kin teachers', () => {
+    const { sim, towns } = realm(2);
+    const [a, b] = towns;
+    const t = lib.techs.find((q) => !q.start && !q.resources.length && !q.places.length)!;
+    const holder = (st: Settlement) => ({ kind: 'settlement', id: st.id, name: st.name, race: st.race, x: st.x, y: st.y, pop: st.pop, techs: [] as string[], st, clan: st.clan, culture: st.culture });
+    const h = holder(a);
+    const teacher = { ...holder(b), clan: 77, culture: 'other', techs: [t.id] };
+    const tc = (o: Partial<TechContext>): TechContext => ({ sim, env, lib, intelligence: () => 10, cellsNear: () => [], dist: () => 10, rand: () => 0.5, log: () => {}, ...o });
+    const plain = chanceOf(tc({}), t, h as never, [teacher as never]);
+    expect(plain.learn).toBeGreaterThan(0);
+    const backed = chanceOf(tc({ patron: () => 1.5 }), t, h as never, [teacher as never]);
+    expect(backed.learn).toBeCloseTo(plain.learn * 1.5, 6);
+    expect(backed.discover).toBeCloseTo(plain.discover * 1.5, 6);
+    // A stranger of another clan and culture, but of the same county: a kin teacher.
+    const kin = chanceOf(tc({ countyOf: () => 4 }), t, h as never, [teacher as never]);
+    expect(kin.learn).toBeGreaterThan(plain.learn);
+  });
+
+  it('builds a county’s works from all its settlements’ stores, its lord paying them, the crown for royal roads', () => {
+    const { sim, towns, clan } = realm(2);
+    courtYear(ctx(sim, []));
+    const [builder, other] = [towns.find((q) => q.name === 'Town1')!, towns[0]];
+    const stone = env.resInfo.find((r) => r.category === 'Stone')!.id;
+    builder.economy!.stores = { [stone]: 2 };
+    other.economy!.stores = { [stone]: 40 };
+    // Not enough between them (the other gives at most half of what it keeps).
+    expect(payFrom(env, builder, [other], { stone: 30 })).toBeNull();
+    expect(other.economy!.stores[stone]).toBe(40);
+    const taken = payFrom(env, builder, [other], { stone: 12 })!;
+    expect(taken.get(builder)![stone]).toBe(2);
+    expect(taken.get(other)![stone]).toBe(10);
+    expect(other.economy!.stores[stone]).toBe(30);
+    const key = Object.keys(sim.titles!).find((k) => k.startsWith('c:') && sim.titles![k].seat === builder.id)!;
+    const lord = sim.lords!.find((l) => l.id === sim.titles![key].holder)!;
+    const w0 = lord.wealth;
+    const o0 = other.economy!.wealth ?? 0;
+    payWorks(sim, env, builder, taken, false);
+    expect(lord.wealth).toBeCloseTo(w0 - 12 * baseWorth(env, stone), 6);
+    expect(other.economy!.wealth!).toBeCloseTo(o0 + 10 * baseWorth(env, stone), 6);
+    const t0 = clan.realm!.treasury ?? 0;
+    payWorks(sim, env, builder, taken, true);
+    expect(clan.realm!.treasury!).toBeCloseTo(t0 - 12 * baseWorth(env, stone), 6);
+    expect(lord.wealth).toBeCloseTo(w0 - 12 * baseWorth(env, stone), 6);
   });
 });

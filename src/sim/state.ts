@@ -120,6 +120,8 @@ export interface Realm {
   rate?: number;
   taxed?: number;
   treasury?: number;
+  /** What the crown spent this year on works and scholars. */
+  spent?: number;
 }
 
 /** A lord of the court (court.ts): holds titles in a realm, taxes those below, gives orders. */
@@ -139,6 +141,8 @@ export interface Lord {
   /** Last year: what they took in, and what they paid their liege. */
   income?: number;
   paid?: number;
+  /** This year: what they spent on works (roads, bridges) and scholars. */
+  spent?: number;
   /** Their standing order to their county's seat: the good it is to work. */
   order?: { settlement: number; good: string; since: number; byHand?: boolean };
   /** A general given land for taking it. */
@@ -434,6 +438,8 @@ export interface Settlement {
   claimedBy?: number[];
   /** Under siege by an army (its id), since a day. */
   besieged?: { by: number; since: number };
+  /** Scholars kept at it by a patron (court.ts: a lord's id, −1 the crown) until this day: it learns half as fast again. */
+  patron?: { by: number; until: number };
   /** Ruled for its realm by a high prince of this house (once its own ruling line). */
   prince?: string;
 }

@@ -354,7 +354,8 @@ export function tradeMonth(c: TradeContext): void {
     // Coastal towns that know sailing may send their goods by ship, through the sea provinces.
     const sails = env.prov.real && coastal(c, a) && knows(c.lib, a, 'sailing');
     for (const b of link ? live.filter((q) => q.id === link.b) : live) {
-      if (b === a || !trades(b)) continue;
+      // A town under siege takes in no caravans.
+      if (b === a || !trades(b) || b.besieged) continue;
       const d = c.dist(a.x, a.y, b.x, b.y);
       if (d > speed * Math.max(fastest, sails ? SHIP_PACE : 1, flies ? AIR_PACE : 1) * 25) continue;
       const docks = flies && (knows(c.lib, b, 'sky-docks') || knows(c.lib, b, 'airships') || knows(c.lib, b, 'mana-airships'));
@@ -586,7 +587,7 @@ function arriveThere(c: TradeContext, cv: Caravan, home: Settlement, b: Settleme
   const { sim, env } = c;
   const ra = c.info(home);
   const rb = c.info(b);
-  if (!ra || !rb || !b.economy) {
+  if (!ra || !rb || !b.economy || b.besieged) {
     cv.leg = 'home';
     return;
   }

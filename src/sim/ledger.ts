@@ -17,7 +17,8 @@ import { baseWorth } from './trade';
  * hand). A deal runs month by month until the next quarter's check keeps it, changes it or ends it;
  * a seller lost (ruined, gone, unable to supply) ends it at once, and its buyer looks again. A
  * shortage no one in the county can meet two quarters running gives the settlement best placed for
- * it that role (it scans again, putting hands to it).
+ * it that role (it scans again, putting hands to it). A settlement under siege is cut off: its deals
+ * stand but nothing moves until the siege ends, and it makes no new ones.
  */
 
 /** The county's share of what its settlements sell one another. */
@@ -92,6 +93,8 @@ export function dealsMonth(sim: SimState): void {
       const a = byId.get(d.from);
       const b = byId.get(d.to);
       if (!b || b.ruined || !b.economy) return false;
+      // Either under siege: nothing gets through, but the deal stands until the siege ends.
+      if (a?.besieged || b.besieged) return true;
       // The seller lost, or out of it: the deal ends now; the buyer looks again.
       if (!a || a.ruined || !a.economy || (a.economy.stores[d.good] ?? 0) < d.perMonth) {
         b.economy.rescan = true;
@@ -138,6 +141,8 @@ export function countyQuarter(sim: SimState, env: Env, need: (st: Settlement) =>
       const a = towns.find((t) => t.id === d.from);
       const b = towns.find((t) => t.id === d.to);
       if (!a || !b || !ids.has(d.from)) return false;
+      // Suspended by a siege: kept as it is.
+      if (a.besieged || b.besieged) return true;
       const r = resInfoOf(env, d.good);
       if (!r) return false;
       const kind = r.food ? 'food' : NEEDS.find((n) => n.match(r))?.name ?? '';
@@ -151,6 +156,7 @@ export function countyQuarter(sim: SimState, env: Env, need: (st: Settlement) =>
     // ---- New deals for what is short.
     for (const kind of ['food', ...NEEDS.map((n) => n.name)]) {
       const buyers = towns
+        .filter((t) => !t.besieged)
         .map((t) => {
           const w = wantOf(t, kind);
           const gap = w.perMonth - made(env, t, w.match) + Math.max(0, w.perMonth * WANT_MONTHS - held(env, t, w.match)) / 3;
@@ -166,7 +172,7 @@ export function countyQuarter(sim: SimState, env: Env, need: (st: Settlement) =>
       let met = false;
       for (const buyer of buyers) {
         const sellers = towns
-          .filter((t) => t !== buyer.t)
+          .filter((t) => t !== buyer.t && !t.besieged)
           .map((t) => {
             const w = wantOf(t, kind);
             const promised = book.deals.filter((d) => d.from === t.id && resInfoOf(env, d.good) && w.match(resInfoOf(env, d.good)!)).reduce((n, d) => n + d.perMonth, 0);

@@ -33,6 +33,10 @@ export interface TechContext {
   /** Knowledge exchange (REDESIGN.md 8.5): the realms a realm shares its learning with, and whether two realms trust each other with the arts of war (a defensive pact). */
   exchange?: (clan: number) => number[];
   allied?: (a: number, b: number) => boolean;
+  /** How much faster a settlement learns for its patron's scholars (court.ts; 1 none). */
+  patron?: (st: Settlement) => number;
+  /** The county a settlement stands in (−1 none): settlements of one county, meeting at its market, teach one another as kin. */
+  countyOf?: (st: Settlement) => number;
 }
 
 /** A teacher from a realm one exchanges knowledge with teaches half as well again as a neighbour (scholars sent for it). */
@@ -222,7 +226,10 @@ export function chanceOf(c: TechContext, t: Tech, h: Holder, near: Holder[], tie
   const cf = c.culture?.(h.culture) ?? { discover: 1, learn: 1, forget: 1 };
   // A way of life that leans on a technology (its learned behaviours) finds it twice as readily.
   const pushed = c.pushes?.(h.culture, t.id, h.kind === 'settlement' ? h.id : undefined) ? 2 : 1;
-  const discover = toHand(c, t, h) ? (base * practice(c, t, h) * need(t, h) * iq * writing * cf.discover * pushed) / (Math.pow(d, 1.3) * Math.max(1, tier)) : 0;
+  // Scholars kept by a patron (a lord or the crown).
+  const patron = h.st ? c.patron?.(h.st) ?? 1 : 1;
+  const discover = toHand(c, t, h) ? (base * practice(c, t, h) * need(t, h) * iq * writing * cf.discover * pushed * patron) / (Math.pow(d, 1.3) * Math.max(1, tier)) : 0;
+  const county = h.st && c.countyOf ? c.countyOf(h.st) : -1;
   // Contact: those near who know it teach it, kin and trading partners best.
   let teachers = 0;
   for (const o of near) {
@@ -233,9 +240,10 @@ export function chanceOf(c: TechContext, t: Tech, h: Holder, near: Holder[], tie
       teachers += EXCHANGE_TEACH;
       continue;
     }
-    teachers += o.clan === h.clan ? 1.5 : o.culture === h.culture ? 1 : 0.8 * (1 + 0.5 * (c.acceptance?.(h.culture, o.culture) ?? 0));
+    const sameCounty = county >= 0 && !!o.st && c.countyOf!(o.st) === county;
+    teachers += o.clan === h.clan || sameCounty ? 1.5 : o.culture === h.culture ? 1 : 0.8 * (1 + 0.5 * (c.acceptance?.(h.culture, o.culture) ?? 0));
   }
-  const learn = teachers > 0 && toHand(c, t, h) ? (0.18 * Math.min(4, teachers) * iq * cf.learn) / Math.pow(d, 0.7) : 0;
+  const learn = teachers > 0 && toHand(c, t, h) ? (0.18 * Math.min(4, teachers) * iq * cf.learn * patron) / Math.pow(d, 0.7) : 0;
   return { discover, learn };
 }
 

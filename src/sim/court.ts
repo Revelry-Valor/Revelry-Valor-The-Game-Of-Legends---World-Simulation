@@ -1,4 +1,4 @@
-import { countiesOf } from '../core/counties';
+import { countiesOf, countyAt } from '../core/counties';
 import type { Library } from '../core/library';
 import { countyUse, settlementMakes } from './countyroom';
 import type { Env, ResInfo } from './env';
@@ -27,17 +27,24 @@ import { baseWorth } from './trade';
  * above. Without counties (no province map) there is no court.
  */
 
-export const NATURES: Record<string, { label: string; rate: number; orders: 'rich' | 'food' | '' }> = {
-  greedy: { label: 'Greedy', rate: 0.2, orders: 'rich' },
-  ambitious: { label: 'Ambitious', rate: 0.1, orders: 'rich' },
-  industrious: { label: 'Industrious', rate: 0.05, orders: 'rich' },
-  just: { label: 'Just', rate: 0, orders: 'food' },
-  generous: { label: 'Generous', rate: -0.05, orders: 'food' },
-  cautious: { label: 'Cautious', rate: 0, orders: 'food' },
-  pious: { label: 'Pious', rate: 0.05, orders: '' },
-  cruel: { label: 'Cruel', rate: 0.3, orders: '' },
-  idle: { label: 'Idle', rate: 0.02, orders: '' },
+/** Each nature: its push on a lord's rate, the orders it gives, and whether it keeps scholars (patronage of learning). */
+export const NATURES: Record<string, { label: string; rate: number; orders: 'rich' | 'food' | ''; learning: boolean }> = {
+  greedy: { label: 'Greedy', rate: 0.2, orders: 'rich', learning: false },
+  ambitious: { label: 'Ambitious', rate: 0.1, orders: 'rich', learning: true },
+  industrious: { label: 'Industrious', rate: 0.05, orders: 'rich', learning: true },
+  just: { label: 'Just', rate: 0, orders: 'food', learning: true },
+  generous: { label: 'Generous', rate: -0.05, orders: 'food', learning: true },
+  cautious: { label: 'Cautious', rate: 0, orders: 'food', learning: false },
+  pious: { label: 'Pious', rate: 0.05, orders: '', learning: true },
+  cruel: { label: 'Cruel', rate: 0.3, orders: '', learning: false },
+  idle: { label: 'Idle', rate: 0.02, orders: '', learning: false },
 };
+/** Share of a patron's wealth spent each year on scholars for their seat (it learns half as fast again for a year). */
+export const PATRON_SHARE = 0.1;
+/** Wealth a patron needs before they keep scholars. */
+const PATRON_MIN = 20;
+/** How long scholars stay once paid: a year and a month, so the year's learning (which comes before the court each year) has them. */
+const PATRON_DAYS = 390;
 export const RATE_MIN = 0.1;
 export const RATE_MAX = 0.6;
 /** Provinces to a great lord's duchy (a realm needs six before it has any). */
@@ -329,7 +336,8 @@ export function courtYear(c: CourtContext): void {
   const rateOfHolder = (h: number, clan: number) => (h >= 0 ? byId.get(h)?.rate ?? RATE_MIN : clans.get(clan)?.realm?.rate ?? RATE_MIN);
   const income = new Map<number, number>();
   const treasury = new Map<number, number>();
-  for (const l of sim.lords) [l.income, l.paid] = [0, 0];
+  for (const l of sim.lords) [l.income, l.paid, l.spent] = [0, 0, 0];
+  for (const cl of clans.values()) if (cl.realm) cl.realm.spent = 0;
   const settlementHolder = (st: Settlement): { h: number; clan: number } | null => {
     const t = titles[`t:${st.id}`];
     if (t) return { h: t.holder, clan: t.clan };
@@ -339,7 +347,8 @@ export function courtYear(c: CourtContext): void {
   const seatOf = new Map<number, Title>();
   for (const [k, q] of Object.entries(titles)) if (k.startsWith('c:') && q.seat !== undefined) seatOf.set(q.seat, q);
   for (const st of sim.settlements) {
-    if (st.ruined || !st.economy || st.layer) continue;
+    // A town under siege pays no one.
+    if (st.ruined || !st.economy || st.layer || st.besieged) continue;
     const who = settlementHolder(st);
     if (!who) continue;
     let worth = 0;
@@ -377,6 +386,27 @@ export function courtYear(c: CourtContext): void {
   for (const [cid, v] of treasury) {
     const r = clans.get(cid)?.realm;
     if (r) [r.taxed, r.treasury] = [v, (r.treasury ?? 0) + v];
+  }
+
+  // ---- Patronage: lords who value learning keep scholars at their seat (a tenth of their wealth a
+  // year); the crown keeps them at the capital. The seat learns half as fast again for the year (tech.ts).
+  for (const [k, t] of Object.entries(titles)) {
+    if (!k.startsWith('c:') || t.seat === undefined) continue;
+    const st = sim.settlements.find((q) => q.id === t.seat && !q.ruined);
+    if (!st) continue;
+    if (t.holder >= 0) {
+      const l = byId.get(t.holder);
+      if (!l || !NATURES[l.nature]?.learning || l.wealth < PATRON_MIN) continue;
+      const cost = l.wealth * PATRON_SHARE;
+      [l.wealth, l.spent] = [l.wealth - cost, (l.spent ?? 0) + cost];
+      st.patron = { by: l.id, until: sim.day + PATRON_DAYS };
+    } else {
+      const r = clans.get(t.clan)?.realm;
+      if (!r || r.capital !== st.id || (r.treasury ?? 0) < PATRON_MIN) continue;
+      const cost = r.treasury! * PATRON_SHARE;
+      [r.treasury, r.spent] = [r.treasury! - cost, (r.spent ?? 0) + cost];
+      st.patron = { by: -1, until: sim.day + PATRON_DAYS };
+    }
   }
 
   // ---- Orders: each county lord sets their county's work by their nature (kept while they hold it).
@@ -434,4 +464,26 @@ export function setLord(sim: SimState, id: number, change: { nature?: string; ra
   if (change.rate !== undefined) l.rate = Math.max(RATE_MIN, Math.min(RATE_MAX, change.rate));
   if (change.kept !== undefined) l.kept = change.kept;
   if (l.order) l.order = undefined;
+}
+
+/**
+ * A county's works (ways.ts: roads, bridges and their upkeep) paid for on the ledger: the materials
+ * came from the county's settlements (`taken`), and its lord buys them at their worth (each
+ * settlement earns from what it gave); royal roads, and a county the ruler holds, are paid by the
+ * crown. Without a court the builder simply used its county's stores.
+ */
+export function payWorks(sim: SimState, env: Env, st: Settlement, taken: Map<Settlement, Record<string, number>>, royal: boolean): void {
+  if (!env.pmap) return;
+  let worth = 0;
+  for (const [q, goods] of taken) {
+    let w = 0;
+    for (const [id, u] of Object.entries(goods)) w += u * baseWorth(env, id);
+    if (q.economy) q.economy.wealth = (q.economy.wealth ?? 0) + w;
+    worth += w;
+  }
+  const t = sim.titles?.[`c:${countyKey(env, countyAt(env.pmap, st.x, st.y))}`];
+  const realm = sim.clans.find((q) => q.id === (t?.clan ?? st.clan))?.realm;
+  const lord = !royal && t && t.holder >= 0 ? sim.lords?.find((l) => l.id === t.holder) : undefined;
+  if (lord) [lord.wealth, lord.spent] = [lord.wealth - worth, (lord.spent ?? 0) + worth];
+  else if (realm && (royal || t)) [realm.treasury, realm.spent] = [(realm.treasury ?? 0) - worth, (realm.spent ?? 0) + worth];
 }
