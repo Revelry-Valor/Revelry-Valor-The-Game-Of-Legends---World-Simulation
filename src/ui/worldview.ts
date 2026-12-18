@@ -1001,6 +1001,7 @@ export function showWorld(app: App, start: World): () => void {
   map.el.append(peoples.bar);
   // The history of peoples, from the map's controls (top right).
   map.addControl(h('button', { type: 'button', class: 'ghost', title: 'The history of peoples: cultures, languages and races over time', onclick: () => peoples?.openHistory() }, 'History'));
+  map.addControl(h('button', { type: 'button', class: 'ghost', title: 'The chronicle: the world’s events year by year, to read, filter and copy out', onclick: () => peoples?.openChronicle() }, 'Chronicle'));
   // The Provinces tab: the province generator.
   provinces = createProvinces({
     world: () => world,

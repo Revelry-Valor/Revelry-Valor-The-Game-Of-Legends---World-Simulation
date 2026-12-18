@@ -11,10 +11,12 @@ import { addDawnCity, newSim } from '../src/sim/sim';
 import { bindProvinces, setHolder } from '../src/sim/land';
 import { chainOf, courtYear, NATURES, PATRON_SHARE, payWorks, RATE_MAX, RATE_MIN, rateOf, setLord, type CourtContext } from '../src/sim/court';
 import { payFrom } from '../src/sim/ways';
+import { chronicle, chronicleText, countyStory, EVENTS_KEEP, isMajor, keepEvents, kindOf, lordStory, settlementStory, tagEvent } from '../src/sim/chronicle';
+import { countyAt } from '../src/core/counties';
 import { chanceOf, type TechContext } from '../src/sim/tech';
 import { countyKey } from '../src/sim/ledger';
 import { baseWorth } from '../src/sim/trade';
-import type { Clan, Economy, Settlement, SimState } from '../src/sim/state';
+import type { Clan, Economy, Settlement, SimEvent, SimState } from '../src/sim/state';
 
 const settings = defaultSettings({ widthKm: 3000, heightKm: 2000, northLatitude: 45, seed: 12 });
 const surface: Surface = { strokes: [], nextId: 1 };
@@ -288,5 +290,81 @@ describe('lords and the court (stage 3)', () => {
     payWorks(sim, env, builder, taken, true);
     expect(clan.realm!.treasury!).toBeCloseTo(t0 - 12 * baseWorth(env, stone), 6);
     expect(lord.wealth).toBeCloseTo(w0 - 12 * baseWorth(env, stone), 6);
+  });
+});
+
+describe('the chronicle (stage 5)', () => {
+  it('tells the kind of an event, and whether it is major', () => {
+    expect(kindOf('The Foe laid siege to Ford (the War of the Ford).')).toBe('war');
+    expect(kindOf('Count Aldo has granted the county of Ford to Beren of the house of Aldric (a favourite).')).toBe('court');
+    expect(kindOf('Ford discovered Writing, the first in the world.')).toBe('learning');
+    expect(kindOf('Traders from Ford reached Saltmarsh: amber for copper.')).toBe('trade');
+    expect(kindOf('Ford built a bridge on the way to Saltmarsh.')).toBe('ways');
+    expect(isMajor('Ford discovered Writing, the first in the world.')).toBe(true);
+    expect(isMajor('Baron Pedoma has ordered Pedohil to work silk.')).toBe(false);
+    expect(isMajor('The War of Ford’s Conquest has ended. Ford is free.')).toBe(true);
+    expect(isMajor('The standing trade between Ford and Saltmarsh has ended.')).toBe(false);
+    expect(isMajor('Count Aldo has granted the lordship of Ford to Beren of the house of Aldric (a favourite).')).toBe(false);
+    expect(isMajor('King Aldric has granted the duchy of Ford to Beren of the house of Aldric (a favourite).')).toBe(true);
+  });
+
+  it('keeps thousands of events, letting the oldest minor ones go first', () => {
+    const sim = newSim(env, 1);
+    sim.events = [{ day: 0, text: 'old and major', major: true }, ...Array.from({ length: EVENTS_KEEP + 5 }, (_, i) => ({ day: i, text: `minor ${i}` }))];
+    keepEvents(sim);
+    expect(sim.events.length).toBe(EVENTS_KEEP - 200);
+    expect(sim.events[0].text).toBe('old and major');
+    expect(sim.events[1].text).toBe('minor 206');
+  });
+
+  it('tags events with their county and the realm holding the land, and filters and writes them out', () => {
+    const { sim, clan, cap, towns } = realm(2);
+    courtYear(ctx(sim, []));
+    const town = towns.find((q) => q.name === 'Town1')!;
+    const ev = (day: number, text: string, at: Settlement) => {
+      const e: SimEvent = { day, text, x: at.x, y: at.y };
+      tagEvent(sim, env, e);
+      sim.events.push(e);
+      return e;
+    };
+    const e1 = ev(10, `${cap.name} discovered Writing, the first in the world.`, cap);
+    ev(400, `Town1 built a bridge on the way to ${cap.name}.`, town);
+    ev(800, 'The Foe laid siege to Town1.', town);
+    expect(e1.clan).toBe(clan.id);
+    expect(e1.county).toBe(countyKey(env, countyAt(pm, cap.x, cap.y)));
+    expect(e1.major).toBe(true);
+    expect(chronicle(sim, { clan: clan.id }).length).toBe(3);
+    expect(chronicle(sim, { county: e1.county }).map((e) => e.text)).toEqual([e1.text]);
+    expect(chronicle(sim, { kinds: ['war'] }).length).toBe(1);
+    expect(chronicle(sim, { names: ['Town1'] }).length).toBe(2);
+    expect(chronicle(sim, { text: 'bridge way' }).length).toBe(1);
+    expect(chronicle(sim, { from: 2, to: 2 }).length).toBe(1);
+    expect(chronicle(sim, { major: true }).length).toBe(2);
+    const text = chronicleText(chronicle(sim, {}), 'The chronicle of the realm', ['A short realm.']);
+    expect(text).toContain('# The chronicle of the realm');
+    expect(text).toContain('## Year 1');
+    expect(text).toContain('## Year 3');
+    expect(text).toContain(`- **${e1.text}**`);
+  });
+
+  it('tells the story of a settlement, its county and its lord in prose', () => {
+    const { sim, cap, towns } = realm(2);
+    courtYear(ctx(sim, []));
+    const town = towns.find((q) => q.name === 'Town1')!;
+    const st = settlementStory(sim, env, lib, town);
+    expect(st[0]).toMatch(/^Town1 is a .* of about 501 people \(Human/);
+    expect(st.join(' ')).toMatch(/held by (Baron|Baroness|Count|Countess) .*, under King Aldric/);
+    expect(st.join(' ')).toMatch(/It lives most by grain/);
+    const ci = countyAt(pm, town.x, town.y);
+    const cs = countyStory(sim, env, lib, ci);
+    expect(cs[0]).toMatch(/^The county of Town1: [0-9,]+ square miles, room for/);
+    expect(cs.join(' ')).toContain('Town1 (');
+    const key = Object.keys(sim.titles!).find((k) => k.startsWith('c:') && sim.titles![k].seat === town.id)!;
+    const lord = sim.lords!.find((l) => l.id === sim.titles![key].holder)!;
+    const ls = lordStory(sim, env, lib, lord);
+    expect(ls[0]).toContain(`${lord.name} of the house of ${lord.house}`);
+    expect(ls.join(' ')).toMatch(/holds .*the county of Town1/);
+    expect(ls.join(' ')).toMatch(/answers to (Count |Countess |King Aldric)/);
+    void cap;
   });
 });

@@ -22,6 +22,7 @@ import { economyMonth, forgetReach, ledgerMonth, newEconomy } from './economy';
 import { countyQuarter, countyTowns, dealsMonth } from './ledger';
 import { baseWorth, caravansDay, linksYear, tradeMonth, type TradeContext } from './trade';
 import { courtYear, payWorks } from './court';
+import { keepEvents, tagEvent } from './chronicle';
 import { WAYS, waysYear } from './ways';
 import { markThinned, thinned } from './thinned';
 import { cultureFx, cultureOf, cultureYear, ensureCulture, leanAt, leansOf, localYear, note, pushes, townFx, traditionsHere, type CultureFx, type Leans } from './culture';
@@ -865,15 +866,21 @@ function chooseGrounds(sim: SimState, env: Env, lib: Library, t: Tribe): void {
 // ---------------------------------------------------------------------------------------------
 // Stepping
 
+/** The world each running simulation was last stepped in (for tagging its events with their county and realm). */
+const envOfSim = new WeakMap<SimState, Env>();
+
 export const log = (sim: SimState, text: string, x?: number, y?: number) => {
-  const e: SimEvent = { day: sim.day, text, x, y };
+  // Where, to a tenth of a km (kept short in saves).
+  const e: SimEvent = { day: sim.day, text, x: x === undefined ? x : Math.round(x * 10) / 10, y: y === undefined ? y : Math.round(y * 10) / 10 };
+  tagEvent(sim, envOfSim.get(sim), e);
   sim.events.push(e);
-  if (sim.events.length > 400) sim.events.splice(0, sim.events.length - 400);
+  keepEvents(sim);
 };
 
 /** Run the simulation on by a number of days. */
 export function stepDays(sim: SimState, env: Env, lib: Library, days: number): void {
   if (sim.w !== env.w || sim.h !== env.h) return;
+  envOfSim.set(sim, env);
   const infos = new Map<string, RaceInfo | null>();
   const info = (t: { race: string; culture: string }) => {
     const key = `${t.race}|${t.culture}`;

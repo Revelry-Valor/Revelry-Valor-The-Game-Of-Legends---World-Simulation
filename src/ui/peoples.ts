@@ -33,7 +33,9 @@ import type { Army, Battle, Clan, LiveCulture, LiveFaith, LiveLanguage, RealmRel
 import type { Pop } from '../sim/pops';
 import { kindName, total, UNIT_KINDS } from '../sim/battle';
 import { govOf, preferredGov, realmName, rulerTitle } from '../sim/nations';
-import { chainOf, lordTitle, NATURES, RATE_MAX, RATE_MIN, setLord, topRank } from '../sim/court';
+import { chainOf, lordTitle, NATURES, RATE_MAX, RATE_MIN, setLord, titleName, topRank } from '../sim/court';
+import { chronicle, countyStory, lordStory, settlementStory } from '../sim/chronicle';
+import { openChronicle, type ChronicleFocus } from './chronicle';
 import { opinionText, opinionWord, PACT_NAMES, relationOf } from '../sim/politics';
 import { faithColour, faithOf, ORGANIZATION_WORDS, realmFaith } from '../sim/faith';
 import { activeWars, overlordOf, REASON_WORDS, sideOf, tributariesOf, tributeLordOf, TRIBUTE_CRUSHING, vassalsOf, WALL_NAMES, wallLevel, warOutlook, type WarContext } from '../sim/wars';
@@ -98,6 +100,8 @@ export interface Peoples {
   panel: HTMLElement;
   /** Open the history of peoples (the timeline panel). */
   openHistory(): void;
+  /** Open the chronicle (the world's events as annals), for all or for one place, lord or realm. */
+  openChronicle(focus?: ChronicleFocus): void;
   bar: HTMLElement;
   overlay: MapOverlay;
   /** Whether the Peoples tab is open (the map's presses go to the peoples then). */
@@ -261,6 +265,8 @@ export function createPeoples(d: PeoplesDeps): Peoples {
   let selected: number | null = null;
   /** The realm (clan id) whose card is open, and the battle whose report is open. */
   let selectedRealm: number | null = null;
+  /** A lord whose story is open in their realm's court list. */
+  let openLord: number | null = null;
   let selectedBattle: number | null = null;
   let mode: 'select' | 'add' = 'select';
   let addRace = '';
@@ -1935,6 +1941,58 @@ export function createPeoples(d: PeoplesDeps): Peoples {
     );
   };
   /** A settlement's holders, from its own up to the ruler (court.ts), with each one's nature and rate. */
+  /** The chronicle window, for all or for one place, lord or realm; an event clicked selects the settlement it happened at. */
+  const showChronicle = (focus?: ChronicleFocus) => {
+    if (!sim?.started) {
+      toast('Start the peoples (Peoples tab) to begin their chronicle.');
+      return;
+    }
+    openChronicle({
+      sim: () => sim,
+      realms: () => sim!.clans.filter((q) => q.realm).map((q) => ({ id: q.id, name: realmName(lib(), q) })),
+      goto: (x, y) => {
+        const near = sim!.settlements.filter((q) => !q.layer).map((q) => ({ q, d: Math.hypot(q.x - x, q.y - y) })).sort((a, b) => a.d - b.d)[0];
+        if (!near || near.d > 15) return;
+        selected = near.q.id;
+        selectedRealm = null;
+        render();
+        d.redraw();
+      },
+    }, focus);
+  };
+  const copyText = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast('Copied as text.');
+    } catch {
+      toast('The browser would not copy it.');
+    }
+  };
+  /** A settlement's story in prose, what has befallen it lately, and its county's story (chronicle.ts). */
+  const storyPart = (st: Settlement): HTMLElement | null => {
+    const s = sim!;
+    if (!s.started || !env) return null;
+    const e = env;
+    const L = lib();
+    const story = settlementStory(s, e, L, st);
+    const ci = e.pmap && !st.layer ? countyAt(e.pmap, st.x, st.y) : -1;
+    const cstory = ci >= 0 ? countyStory(s, e, L, ci) : [];
+    const key = ci >= 0 ? countyKey(e, ci) : '';
+    const cname = key && s.titles?.[`c:${key}`] ? titleName(s, e, `c:${key}`) : 'its county';
+    const recent = chronicle(s, { names: [st.name] }).slice(-6).reverse();
+    return h('div', { class: 'story' },
+      h('div', { class: 'econ-head' }, 'Its story'),
+      ...story.map((p) => h('p', {}, p)),
+      recent.length ? h('ul', { class: 'event-log small' }, ...recent.map((ev) => h('li', {}, h('span', { class: 'muted' }, `Y${yearOf(ev.day)}: `), ev.text))) : null,
+      h('div', { class: 'field-row small' },
+        h('button', { type: 'button', class: 'ghost small', onclick: () => showChronicle({ label: st.name, filter: { names: [st.name] }, intro: story }) }, 'Its chronicle'),
+        key ? h('button', { type: 'button', class: 'ghost small', onclick: () => showChronicle({ label: cname, filter: { county: key }, intro: cstory }) }, 'Its county’s chronicle') : null,
+        h('button', { type: 'button', class: 'ghost small', onclick: () => void copyText([...story, ...(cstory.length ? ['', ...cstory] : [])].join('\n\n')) }, 'Copy its story'),
+      ),
+      cstory.length ? h('div', { class: 'econ-head' }, 'Its county') : null,
+      ...cstory.map((p) => h('p', {}, p)),
+    );
+  };
   const holdersLine = (st: Settlement): HTMLElement | null => {
     const chain = chainOf(sim!, lib(), st);
     if (!chain.length) return null;
@@ -1972,13 +2030,29 @@ export function createPeoples(d: PeoplesDeps): Peoples {
       h('div', { class: 'muted' }, [4, 3, 2, 1].map((k) => (count(k) ? `${count(k)} ${lordTitle(L, cn, k, false).toLowerCase()}${count(k) === 1 ? '' : 's'}` : '')).filter(Boolean).join(', ') || 'No lords yet: the land is given out at the next year’s court.'),
       shown.length
         ? h('ul', { class: 'econ-list court-list' }, ...shown.map(({ l, rank }) => h('li', {},
-            h('div', {}, `${lordTitle(L, cn, rank, l.female)} ${l.name}`, h('span', { class: 'muted' }, ` of the house of ${l.house}, ${Math.floor((s.day - l.born) / 360)}${l.general ? ', a general' : ''}${l.income ? `; took ${Math.round(l.income).toLocaleString()}, paid ${Math.round(l.paid ?? 0).toLocaleString()}` : ''}${l.spent ? `, spent ${Math.round(l.spent).toLocaleString()} on works and scholars` : ''}; worth ${Math.round(l.wealth).toLocaleString()}`)),
+            h('div', { class: 'clickable', title: 'Their story', onclick: () => { openLord = openLord === l.id ? null : l.id; render(); } }, `${lordTitle(L, cn, rank, l.female)} ${l.name}`, h('span', { class: 'muted' }, ` of the house of ${l.house}, ${Math.floor((s.day - l.born) / 360)}${l.general ? ', a general' : ''}${l.income ? `; took ${Math.round(l.income).toLocaleString()}, paid ${Math.round(l.paid ?? 0).toLocaleString()}` : ''}${l.spent ? `, spent ${Math.round(l.spent).toLocaleString()} on works and scholars` : ''}; worth ${Math.round(l.wealth).toLocaleString()}`)),
             h('div', { class: 'court-ctl' },
               h('select', { 'aria-label': 'Nature', onchange: (e: Event) => { setLord(s, l.id, { nature: (e.target as HTMLSelectElement).value }); redo(); } }, ...Object.entries(NATURES).map(([k, n]) => h('option', { value: k, ...(k === l.nature ? { selected: '' } : {}) }, n.label))),
               rateBox(l.rate, (v) => { setLord(s, l.id, { rate: v }); redo(); }),
               '%',
               h('label', { class: 'small', title: 'Kept by your hand: never dies, and keeps their land' }, h('input', { type: 'checkbox', ...(l.kept ? { checked: '' } : {}), onchange: (e: Event) => { setLord(s, l.id, { kept: (e.target as HTMLInputElement).checked }); redo(); } }), ' keep'),
-            ))))
+            ),
+            openLord === l.id && env
+              ? (() => {
+                  const story = lordStory(s, env!, L, l);
+                  const label = `${lordTitle(L, cn, rank, l.female)} ${l.name}`;
+                  const recent = chronicle(s, { names: [l.name] }).slice(-5).reverse();
+                  return h('div', { class: 'story small' },
+                    ...story.map((p) => h('p', {}, p)),
+                    recent.length ? h('ul', { class: 'event-log small' }, ...recent.map((ev) => h('li', {}, h('span', { class: 'muted' }, `Y${yearOf(ev.day)}: `), ev.text))) : null,
+                    h('div', { class: 'field-row small' },
+                      h('button', { type: 'button', class: 'ghost small', onclick: () => showChronicle({ label, filter: { names: [l.name] }, intro: story }) }, 'Their chronicle'),
+                      h('button', { type: 'button', class: 'ghost small', onclick: () => void copyText(story.join('\n\n')) }, 'Copy their story'),
+                    ),
+                  );
+                })()
+              : null,
+          )))
         : null,
       ranked.filter((x) => x.rank >= 2).length > 12 ? h('div', { class: 'muted' }, `…and ${ranked.filter((x) => x.rank >= 2).length - 12} more.`) : null,
       h('div', { class: 'muted' }, 'Each lord takes their rate of what those below them take in, up to the crown; people pay their own holder. A lord’s nature sets their rate (10–60%) and their orders: the greedy, ambitious and industrious have their county’s seat work the good its land is richest in; the just, generous and cautious have it grow more food when it goes short. An order is worked besides the settlement’s needs and its county’s role, never in their place. Lords who value learning (ambitious, industrious, just, generous, pious) spend a tenth of their wealth a year on scholars at their seat, which learns half as fast again; the crown does the same at the capital. A county’s roads and bridges take materials from all its settlements, paid for by its lord (royal roads by the crown). Land passes to an heir where the realm hands land down, else back to the liege; conquered land goes to the general who took it.'),
@@ -2006,6 +2080,7 @@ export function createPeoples(d: PeoplesDeps): Peoples {
       })(),
       ...(s.champions ?? []).filter((ch) => ch.clan === cn.id).map((ch) => h('div', {}, `Champion of ${L.gods.find((g) => g.id === ch.god)?.name ?? 'a god'}: ${ch.name} (its warriors fight the harder)`)),
       r ? h('div', {}, `${rulerTitle(L, cn)} ${r.ruler.name} of the house of ${r.ruler.house}, ${age} years old, ruling since year ${yearOf(r.ruler.since)}${r.reigns > 1 ? ` (reign ${r.reigns} of this realm)` : ''}.`) : null,
+      s.started ? h('div', { class: 'field-row small' }, h('button', { type: 'button', class: 'ghost small', onclick: () => showChronicle({ label: realmName(L, cn), filter: { clan: cn.id } }) }, 'Its chronicle')) : null,
       h('div', {}, capital ? `Capital: ${capital.name}. ` : 'No capital: its tribes move with the seasons. ', `${towns.length} town${towns.length === 1 ? '' : 's'}, ${tribes.length} tribe${tribes.length === 1 ? '' : 's'}.`),
       g ? h('div', { class: 'econ-head' }, `Government: ${g.name}${r ? ` (since year ${yearOf(r.since)})` : ''}`) : null,
       g ? h('ul', { class: 'econ-list' }, part('Head', g.head), part('Ruling class', g.ruling), part('Land held by', g.land), part('Succession', g.succession), part('Legitimacy', g.legitimacy), part('Army', g.army), part('Law', g.law)) : null,
@@ -2922,6 +2997,7 @@ export function createPeoples(d: PeoplesDeps): Peoples {
         ),
         !st.ruined && st.economy && ri ? economyCard(st, ri.need) : null,
         !st.ruined ? knowledgeCard({ st }) : null,
+        storyPart(st),
         !st.ruined && st.economy ? waysCard(st) : null,
         !s.started
           ? h('div', { class: 'group' },
@@ -2937,6 +3013,7 @@ export function createPeoples(d: PeoplesDeps): Peoples {
       const ev = s.events.slice(-60).reverse();
       parts.push(
         h('h3', {}, 'What has happened'),
+        h('div', { class: 'field-row small' }, h('button', { type: 'button', class: 'ghost small', onclick: () => showChronicle() }, 'Open the chronicle')),
         ev.length
           ? h('ul', { class: 'event-log small' }, ...ev.map((e) => h('li', {}, h('span', { class: 'muted' }, `Y${yearOf(e.day)} M${monthOf(e.day) + 1}: `), e.text)))
           : h('p', { class: 'muted small' }, 'Nothing of note yet.'),
@@ -3022,6 +3099,9 @@ export function createPeoples(d: PeoplesDeps): Peoples {
     panel,
     bar,
     overlay,
+    openChronicle(focus) {
+      showChronicle(focus);
+    },
     openHistory() {
       if (!sim?.history?.snaps.length) {
         toast(sim?.started ? 'No history yet: it is kept every five years as the peoples run.' : 'Start the peoples (Peoples tab) to begin their history.');

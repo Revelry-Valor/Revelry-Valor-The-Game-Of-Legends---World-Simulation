@@ -65,6 +65,8 @@ export interface TradeLink {
   fails: number;
   /** Reviews in a row it went unused (two, and it ends). */
   idle?: number;
+  /** Announced (it stood its first year): its end will be news too. */
+  told?: boolean;
 }
 
 /** A county's key in the books: its province's id and its place among the province's counties. */

@@ -637,7 +637,6 @@ function arriveThere(c: TradeContext, cv: Caravan, home: Settlement, b: Settleme
   if (link) {
     if (!link.back.length) {
       link.back = Object.keys(back);
-      if (!link.trips) c.log(`${home.name} and ${b.name}, the markets of their counties, have a standing trade: ${what(cv.cargo)} for ${what(back)}.`, b.x, b.y);
     }
     link.trips++;
   }
@@ -699,10 +698,17 @@ export function linksYear(c: TradeContext): void {
     l.idle = year && l.trips === 0 ? (l.idle ?? 0) + 1 : 0;
     const dead = !sa || !sb || a === b || kept.some((k) => k.a === a) || willingness(c, sa, sb) <= 0 || l.idle >= 2;
     if (dead) {
-      if (l.trips > 0 || year) c.log(`The standing trade between ${name(l.a)} and ${name(l.b)} has ended.`, byId.get(l.b)?.x, byId.get(l.b)?.y);
+      // Only a trade that was known (it stood a year) is news when it ends.
+      if (l.told) c.log(`The standing trade between ${name(l.a)} and ${name(l.b)} has ended.`, byId.get(l.b)?.x, byId.get(l.b)?.y);
       continue;
     }
     [l.a, l.b] = [a, b];
+    // A trade that has stood its first year, and gone, is news (the many that come to nothing pass quietly).
+    if (!l.told && year && l.trips > 0) {
+      l.told = true;
+      const goods = (ids: string[]) => ids.map((id) => resInfoOf(c.env, id)?.name.toLowerCase() ?? id).join(' and ') || 'what they can';
+      c.log(`${name(l.a)} and ${name(l.b)}, the markets of their counties, have a standing trade: ${goods(l.out)} for ${goods(l.back)}.`, byId.get(l.b)?.x, byId.get(l.b)?.y);
+    }
     // More came to nothing than went well: the goods are picked afresh.
     if (l.fails > l.trips) [l.out, l.back] = [[], []];
     l.trips = 0;

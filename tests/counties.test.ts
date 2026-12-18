@@ -367,17 +367,21 @@ describe('trade between counties through their markets on the road (stage 2)', (
     months(c, 4);
     expect(link.back.length).toBeGreaterThan(0);
     expect(link.trips).toBeGreaterThan(0);
-    expect(log.some((t) => /standing trade/.test(t))).toBe(true);
-    // The yearly review keeps it while it goes well.
+    // Not news until it has stood a year.
+    expect(log.some((t) => /standing trade/.test(t))).toBe(false);
+    // The yearly review keeps it while it goes well, and tells of it.
     sim.day = Math.max(sim.day, link.since + 400);
     linksYear(c);
     expect(sim.links).toContain(link);
     expect(link.trips).toBe(0);
+    expect(link.told).toBe(true);
+    expect(log.some((t) => /have a standing trade/.test(t))).toBe(true);
   });
 
   it('ends a standing trade at the review when it went unused two years running, or its far end is lost', () => {
     const { sim, g1, g2, m2, c, log } = world();
-    sim.links = [{ a: g1.id, b: g2.id, out: ['amber'], back: ['copper'], since: 0, trips: 0, fails: 0 }];
+    // A trade that was known (it stood its first year): its end is news.
+    sim.links = [{ a: g1.id, b: g2.id, out: ['amber'], back: ['copper'], since: 0, trips: 0, fails: 0, told: true }];
     sim.day = 400;
     // One idle year: it is let lie.
     linksYear(c);

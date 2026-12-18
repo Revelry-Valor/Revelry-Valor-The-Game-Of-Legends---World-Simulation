@@ -477,3 +477,23 @@ button.link { background: none; border: none; padding: 0 0.3rem 0 0; color: var(
 .realm-card .court-ctl { display: flex; align-items: center; gap: 0.35rem; margin-top: 0.15rem; }
 .realm-card input.small-num { min-height: 0; height: 1.6rem; padding: 0.05rem 0.25rem; }
 .realm-card .court-ctl label { display: inline-flex; align-items: center; gap: 0.2rem; }
+/* The chronicle (ui/chronicle.ts). */
+.chronicle-dialog[open] { position: fixed; inset: auto 0 0 0; margin: 0; width: 100%; max-width: none; height: min(60vh, 640px); max-height: none; border-radius: 12px 12px 0 0; padding: 0.6rem 0.8rem; display: flex; flex-direction: column; gap: 0.4rem; z-index: 50; box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.25); }
+.chronicle-dialog > * + * { margin-top: 0; }
+.chron-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.chron-head input.chron-words { width: 12rem; min-height: 0; padding: 0.2rem 0.4rem; }
+.chron-head input.chron-year { width: 6.5rem; min-height: 0; padding: 0.2rem 0.4rem; }
+.chron-kinds { display: flex; flex-wrap: wrap; gap: 0.3rem; }
+.chron-kinds .chip { border: 1px solid var(--line); border-radius: 999px; padding: 0.1rem 0.6rem; background: transparent; color: var(--ink); cursor: pointer; }
+.chron-kinds .chip.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.chron-focus { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.chron-focus .chron-intro { flex-basis: 100%; margin: 0; }
+.chron-list { flex: 1; overflow: auto; }
+.chron-year-head { font-weight: 600; margin: 0.5rem 0 0.2rem; position: sticky; top: 0; background: var(--panel); }
+.chron-events { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.2rem; }
+.chron-events li { border-bottom: 1px solid var(--line); padding-bottom: 0.2rem; }
+.chron-events li.major { font-weight: 600; }
+.chron-events li.clickable { cursor: pointer; }
+.chron-events li.clickable:hover { background: var(--bg); }
+.chron-kind { display: inline-block; min-width: 4.8rem; color: var(--muted, #777); font-size: 0.8em; font-weight: 400; }
+.story p { margin: 0 0 0.4rem; }

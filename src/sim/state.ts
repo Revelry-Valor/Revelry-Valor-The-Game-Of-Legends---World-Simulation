@@ -630,6 +630,11 @@ export interface SimEvent {
   text: string;
   x?: number;
   y?: number;
+  /** Tagged as it happens (chronicle.ts): its kind, whether it is major, its county (key) and the realm that held the land. */
+  kind?: string;
+  major?: boolean;
+  county?: string;
+  clan?: number;
 }
 
 /** A holy site of a faith: a place on the map; holding it strengthens the faith, losing it hurts. */
