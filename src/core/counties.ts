@@ -29,9 +29,15 @@ export interface County {
   y: number;
   area: number;
   room: number;
-  /** Where settlements stand in it (km): as many spots as its room, spread through it, the first nearest its middle. */
+  /** Where settlements stand in it (km): as many spots as its room, spread evenly through it, the first nearest its middle. */
   spots: number[];
+  /** The water each spot stands by ('' none): some spots are on its coast, lake shore or river (for ports and bridges). */
+  spotWater: SpotWater[];
 }
+
+export type SpotWater = '' | 'coast' | 'lake' | 'river';
+/** Share of a county's spots by its water, where it has any (at least one). */
+export const WATER_SPOTS = 0.25;
 
 export interface CountyMap {
   /** The county at each fine point of the provinces' grid (−1 none). */
@@ -171,27 +177,9 @@ export function countiesOf(pm: ProvinceMap): CountyMap {
       const cy = mine.reduce((a, q) => a + yOf(q), 0) / mine.length;
       const area = mine.length * px * px;
       const room = Math.max(2, Math.round((mine.length * pointSqMi) / ROOM_SQ_MI));
-      // Spots: the point nearest the middle first, then each furthest from those chosen (a little off the grid).
-      const spotPts = [mine.reduce((a, q) => ((xOf(q) - cx) ** 2 + (yOf(q) - cy) ** 2 < (xOf(a) - cx) ** 2 + (yOf(a) - cy) ** 2 ? q : a))];
-      const gap = new Float64Array(mine.length).fill(Infinity);
-      // (Its own point nearest its middle: an odd-shaped county's middle may lie outside it.)
-      const spots = [xOf(spotPts[0]), yOf(spotPts[0])];
-      for (let s = 1; s < room; s++) {
-        let best = -1;
-        for (let i = 0; i < mine.length; i++) {
-          gap[i] = Math.min(gap[i], d2(mine[i], spotPts[s - 1]));
-          if (gap[i] > 0 && (best < 0 || gap[i] > gap[best])) best = i;
-        }
-        if (best < 0) {
-          // More room than points: spots between the points.
-          const q = mine[s % mine.length];
-          spots.push(xOf(q) + (hash(prov.id * 31 + c, s) - 0.5) * px * 0.8, yOf(q) + (hash(prov.id * 17 + c, s + 7) - 0.5) * px * 0.8);
-          continue;
-        }
-        spotPts.push(mine[best]);
-        spots.push(xOf(mine[best]) + (hash(prov.id * 31 + c, s) - 0.5) * px * 0.6, yOf(mine[best]) + (hash(prov.id * 17 + c, s + 7) - 0.5) * px * 0.6);
-      }
-      counties.push({ index, province: p, x: cx, y: cy, area, room, spots: spots.map((v) => Math.round(v * 100) / 100) });
+      // Spots spread evenly through it, some by its water (spotsOf).
+      const { spots, water } = spotsOf(pm, p, mine, room, xOf, yOf);
+      counties.push({ index, province: p, x: cx, y: cy, area, room, spots: spots.map((v) => Math.round(v * 100) / 100), spotWater: water });
       byProvince[p].push(index);
     }
   }
@@ -299,4 +287,201 @@ function nearestOnRings(rings: number[][], x: number, y: number): [number, numbe
       if (!best || d < best[2]) best = [qx, qy, d];
     }
   return best;
+}
+
+/** Samples a fine point across (4 × 4 to a point): fine enough to space a county's spots evenly. */
+const SUB = 4;
+
+/**
+ * A county's spots (REDESIGN.md, "Rivers, counties, spots, paths and traders", step 2): as many as
+ * its room, spread evenly through it, with some of them by its water. The county is sampled finely
+ * (inside its province's outline, out of any river's water). Samples next to the sea, a lake or a
+ * river (big or small) can be water spots: where the county has water, about a quarter of its
+ * spots (at least one) stand along it, spaced out along the water, each knowing its water (for
+ * ports and bridges). The rest are spread through the county (each the sample furthest from those
+ * chosen), then evened out a few times (each moved to the middle of the samples nearest it, the
+ * water spots staying where they are). The first spot is the one nearest the county's middle.
+ */
+function spotsOf(pm: ProvinceMap, p: number, mine: number[], room: number, xOf: (k: number) => number, yOf: (k: number) => number): { spots: number[]; water: SpotWater[] } {
+  const { w, h, px } = pm.grid;
+  const wrap = pm.wrapKm > 0;
+  const rings = pm.rings[p] ?? [];
+  // Any river's water over the county (its outline's box near the county's points).
+  let bx0 = Infinity;
+  let by0 = Infinity;
+  let bx1 = -Infinity;
+  let by1 = -Infinity;
+  for (const k of mine) [bx0, by0, bx1, by1] = [Math.min(bx0, xOf(k) - px), Math.min(by0, yOf(k) - px), Math.max(bx1, xOf(k) + px), Math.max(by1, yOf(k) + px)];
+  const rivers = riverRings(pm).filter((r) => r.box[2] >= bx0 && r.box[0] <= bx1 && r.box[3] >= by0 && r.box[1] <= by1).map((r) => r.ring);
+  // Water near the county: the points of the sea, lakes and rivers within a point of it.
+  const wet: [number, number, SpotWater][] = [];
+  const seen = new Set<number>();
+  for (const k of mine) {
+    const i0 = k % w;
+    const j0 = (k / w) | 0;
+    for (let dj = -1; dj <= 1; dj++)
+      for (let di = -1; di <= 1; di++) {
+        // Beside it (not across a corner), or on it (a river running through).
+        if (di && dj) continue;
+        const j = j0 + dj;
+        let i = i0 + di;
+        if (j < 0 || j >= h) continue;
+        if (i < 0 || i >= w) {
+          if (!wrap) continue;
+          i = ((i % w) + w) % w;
+        }
+        const m = j * w + i;
+        if (seen.has(m)) continue;
+        seen.add(m);
+        const l = pm.label[m];
+        const kind = l >= 0 ? pm.provinces[l].kind : '';
+        const t: SpotWater = kind === 'sea' ? 'coast' : kind === 'lake' ? 'lake' : pm.river?.[m] ? 'river' : '';
+        if (t) wet.push([xOf(k) + di * px, yOf(k) + dj * px, t]);
+      }
+  }
+  // The county finely sampled: inside the province's outline, out of a river's water.
+  const sx: number[] = [];
+  const sy: number[] = [];
+  for (const k of mine)
+    for (let a = 0; a < SUB; a++)
+      for (let b = 0; b < SUB; b++) {
+        const x = xOf(k) + ((a + 0.5) / SUB - 0.5) * px;
+        const y = yOf(k) + ((b + 0.5) / SUB - 0.5) * px;
+        if (rings.length && !insideRings(rings, x, y)) continue;
+        // (Each river stretch by itself: neighbouring stretches overlap where they meet.)
+        if (rivers.some((r) => insideRings([r], x, y))) continue;
+        sx.push(x);
+        sy.push(y);
+      }
+  // Too small to sample (a sliver): its own points, a little apart.
+  if (sx.length < room) {
+    for (const k of mine) [sx.push(xOf(k)), sy.push(yOf(k))];
+  }
+  const S = sx.length;
+  const d2 = (i: number, x: number, y: number) => {
+    let dx = Math.abs(sx[i] - x);
+    if (wrap) dx = Math.min(dx, pm.wrapKm - dx);
+    return dx * dx + (sy[i] - y) ** 2;
+  };
+  // Samples by the water: those nearest a water point (each knowing which water it is).
+  const byWater: SpotWater[] = new Array(S).fill('');
+  const near = new Float64Array(S).fill(Infinity);
+  for (let i = 0; i < S; i++)
+    for (const [x, y, t] of wet) {
+      const d = d2(i, x, y);
+      if (d < near[i]) [near[i], byWater[i]] = [d, t];
+    }
+  // By a river: on its points (they carry the river itself). By the sea or a lake: those nearest its
+  // shore (half a point off its points), within a quarter of a point of the nearest.
+  const candidates: number[] = [];
+  let shore = Infinity;
+  for (let i = 0; i < S; i++) if (byWater[i] && byWater[i] !== 'river') shore = Math.min(shore, Math.sqrt(near[i]));
+  for (let i = 0; i < S; i++) {
+    const d = Math.sqrt(near[i]);
+    if (byWater[i] === 'river' ? d <= px * 0.6 : byWater[i] && shore <= px * 1.85 && d <= Math.max(px * 0.85, shore + px * 0.25)) candidates.push(i);
+  }
+  const nWater = candidates.length ? Math.max(1, Math.min(room - 1 || 1, Math.round(room * WATER_SPOTS))) : 0;
+  // The middle of the county.
+  let mx = 0;
+  let my = 0;
+  for (let i = 0; i < S; i++) [mx, my] = [mx + sx[i], my + sy[i]];
+  [mx, my] = [mx / S, my / S];
+  const chosen: number[] = [];
+  const gap = new Float64Array(S).fill(Infinity);
+  const take = (i: number) => {
+    chosen.push(i);
+    for (let q = 0; q < S; q++) gap[q] = Math.min(gap[q], d2(q, sx[i], sy[i]));
+  };
+  // Water spots: the one nearest the middle, then each furthest along the water from those chosen.
+  if (nWater) {
+    take(candidates.reduce((b, i) => (d2(i, mx, my) < d2(b, mx, my) ? i : b)));
+    // More only where the water runs on far enough (half an even spacing apart, at least).
+    const apart = (S / room) * (px / SUB) ** 2 * 0.25;
+    while (chosen.length < nWater) {
+      const best = candidates.reduce((b, i) => (gap[i] > gap[b] ? i : b));
+      if (gap[best] <= apart) break;
+      take(best);
+    }
+  }
+  const fixed = chosen.length;
+  // The rest through the county: each the sample furthest from those chosen (the first, with no water, nearest the middle).
+  if (!chosen.length) take([...Array(S).keys()].reduce((b, i) => (d2(i, mx, my) < d2(b, mx, my) ? i : b)));
+  while (chosen.length < room) {
+    let best = 0;
+    for (let i = 1; i < S; i++) if (gap[i] > gap[best]) best = i;
+    if (gap[best] <= 0) break;
+    take(best);
+  }
+  // Evened out: each free spot to the middle of the samples nearest it (snapped to a sample).
+  const px2 = chosen.map((i) => sx[i]);
+  const py2 = chosen.map((i) => sy[i]);
+  const pick = chosen.slice();
+  for (let round = 0; round < 6; round++) {
+    const ax = new Float64Array(pick.length);
+    const ay = new Float64Array(pick.length);
+    const an = new Int32Array(pick.length);
+    for (let i = 0; i < S; i++) {
+      let b = 0;
+      let bd = Infinity;
+      for (let c = 0; c < pick.length; c++) {
+        const d = d2(i, px2[c], py2[c]);
+        if (d < bd) [bd, b] = [d, c];
+      }
+      // Across the seam, toward the spot.
+      let x = sx[i];
+      if (wrap && Math.abs(x - px2[b]) > pm.wrapKm / 2) x -= Math.sign(x - px2[b]) * pm.wrapKm;
+      ax[b] += x;
+      ay[b] += sy[i];
+      an[b]++;
+    }
+    for (let c = fixed; c < pick.length; c++) {
+      if (!an[c]) continue;
+      const cx = ax[c] / an[c];
+      const cy = ay[c] / an[c];
+      let s = 0;
+      let sd = Infinity;
+      for (let i = 0; i < S; i++) {
+        const d = d2(i, cx, cy);
+        if (d < sd) [sd, s] = [d, i];
+      }
+      // Never onto another spot's sample.
+      if (s !== pick[c] && pick.includes(s)) continue;
+      pick[c] = s;
+      [px2[c], py2[c]] = [sx[s], sy[s]];
+    }
+  }
+  // The first spot is the one nearest the middle (where the county's first settlement goes).
+  let first = 0;
+  for (let c = 1; c < pick.length; c++) if (d2(pick[c], mx, my) < d2(pick[first], mx, my)) first = c;
+  const order = [first, ...pick.map((_, c) => c).filter((c) => c !== first)];
+  const spots: number[] = [];
+  const water: SpotWater[] = [];
+  for (const c of order) {
+    spots.push(sx[pick[c]], sy[pick[c]]);
+    water.push(c < fixed ? byWater[pick[c]] : '');
+  }
+  // More room than samples (a sliver): the rest stacked on its samples.
+  for (let q = 0; spots.length < room * 2; q++) {
+    spots.push(sx[q % S], sy[q % S]);
+    water.push('');
+  }
+  return { spots, water };
+}
+
+/** The river provinces' outlines with their boxes (worked out once for each province map). */
+const riverCache = new WeakMap<ProvinceMap, { ring: number[]; box: [number, number, number, number] }[]>();
+function riverRings(pm: ProvinceMap): { ring: number[]; box: [number, number, number, number] }[] {
+  let out = riverCache.get(pm);
+  if (out) return out;
+  out = [];
+  pm.provinces.forEach((q, l) => {
+    if (q.kind !== 'river') return;
+    for (const ring of pm.rings[l] ?? []) {
+      const box: [number, number, number, number] = [Infinity, Infinity, -Infinity, -Infinity];
+      for (let i = 0; i < ring.length; i += 2) [box[0], box[1], box[2], box[3]] = [Math.min(box[0], ring[i]), Math.min(box[1], ring[i + 1]), Math.max(box[2], ring[i]), Math.max(box[3], ring[i + 1])];
+      out!.push({ ring, box });
+    }
+  });
+  riverCache.set(pm, out);
+  return out;
 }

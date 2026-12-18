@@ -6,6 +6,7 @@ import { KM_PER_DEGREE } from '../src/core/units';
 import { fineGeography, sampleGround } from '../src/core/finegeo';
 import { generateProvinces, provinceIndexAt, type ProvinceCache, type ProvinceMap } from '../src/core/provinces';
 import { riverNetwork } from '../src/core/water';
+import { countiesOf } from '../src/core/counties';
 import { createWorld } from '../src/core/world';
 import * as terrain from '../src/core/terrain';
 import { parseWorld } from '../src/core/storage';
@@ -387,6 +388,21 @@ describe('provinces', () => {
     for (const [p] of rivers) expect(p.neighbours.filter((q) => pm.provinces[q].kind === 'land').length).toBeGreaterThanOrEqual(2);
     expect(rivers.some(([p]) => p.neighbours.some((q) => pm.provinces[q].kind === 'river'))).toBe(true);
     expect(rivers.some(([p]) => p.neighbours.some((q) => pm.provinces[q].kind === 'sea' || pm.provinces[q].kind === 'lake'))).toBe(true);
+    // Counties the river runs through have spots by it (for bridges and river ports), out of its water.
+    const cm = countiesOf(pm);
+    const byRiver = cm.counties.filter((c) => c.spotWater.includes('river'));
+    expect(byRiver.length).toBeGreaterThan(3);
+    for (const c of byRiver)
+      c.spotWater.forEach((t, i) => {
+        if (t !== 'river') return;
+        const x = c.spots[2 * i];
+        const y = c.spots[2 * i + 1];
+        // Beside a point the river (as drawn, meanders and all) runs through.
+        let best = Infinity;
+        for (let k = 0; k < pm.label.length; k++) if (pm.river?.[k]) best = Math.min(best, Math.hypot(pm.grid.x0 + (k % pm.grid.w) * px - x, pm.grid.y0 + Math.floor(k / pm.grid.w) * px - y));
+        expect(best).toBeLessThan(px * 0.7);
+        expect(pm.provinces[provinceIndexAt(pm, x, y)].kind).not.toBe('river');
+      });
     // Updated, each keeps its id.
     const again = generateProvinces(surface, settings, cl, { sizeMi: SIZE_MI, seaFactor: 3, saved: pm.saved });
     expect(again.provinces.filter((p) => p.kind === 'river').map((p) => p.id)).toEqual(rivers.map(([p]) => p.id));

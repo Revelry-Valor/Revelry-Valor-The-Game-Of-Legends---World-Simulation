@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { computeClimate } from '../src/core/climate';
-import { countiesOf, countyAt, COUNTY_SQ_MI, insideRings, ROOM_SQ_MI } from '../src/core/counties';
+import { countiesOf, countyAt, COUNTY_SQ_MI, insideRings, ROOM_SQ_MI, WATER_SPOTS } from '../src/core/counties';
 import { brushDefaults, type BrushId, type Stroke, type Surface } from '../src/core/paint';
 import { generateProvinces, PROVINCE_DEFAULTS, type ProvinceMap } from '../src/core/provinces';
 import { defaultSettings } from '../src/core/settings';
@@ -82,6 +82,48 @@ describe('counties', () => {
     const again = countiesOf({ ...pm });
     expect(again.counties.map((c) => [c.province, c.room, c.spots[0], c.spots[1]])).toEqual(a.counties.map((c) => [c.province, c.room, c.spots[0], c.spots[1]]));
     expect(a.borders.length).toBeGreaterThan(0);
+  });
+
+  it('spreads each county’s spots evenly, with some on its coast (about a quarter), and none by water where it has none', () => {
+    const cm = countiesOf(pm);
+    let coastal = 0;
+    for (const c of cm.counties) {
+      const n = c.spots.length / 2;
+      expect(c.spotWater.length).toBe(n);
+      // Evenly: no two spots much closer than an even spacing would put them.
+      const even = Math.sqrt(c.area / n);
+      for (let i = 0; i < n; i++)
+        for (let j = i + 1; j < n; j++) expect(Math.hypot(c.spots[2 * i] - c.spots[2 * j], c.spots[2 * i + 1] - c.spots[2 * j + 1])).toBeGreaterThan(even * 0.3);
+      // By the sea: its county touches it.
+      const touchesSea = pm.provinces[c.province].coastal && cm.label.some((l, k) => {
+        if (l !== c.index) return false;
+        const { w } = pm.grid;
+        return [k - 1, k + 1, k - w, k + w].some((m) => m >= 0 && m < pm.label.length && pm.label[m] >= 0 && pm.provinces[pm.label[m]].kind === 'sea');
+      });
+      const wet = c.spotWater.filter((t) => t).length;
+      if (!touchesSea) {
+        expect(wet).toBe(0);
+        continue;
+      }
+      coastal++;
+      // About a quarter (fewer on a short stretch of coast), at least one.
+      expect(wet).toBeGreaterThanOrEqual(1);
+      expect(wet).toBeLessThanOrEqual(Math.max(1, Math.round(n * WATER_SPOTS)));
+      expect(c.spotWater.filter((t) => t === 'coast').length).toBe(wet);
+      // Each by the sea: a sea point within a point and a half.
+      c.spotWater.forEach((t, i) => {
+        if (!t) return;
+        const x = c.spots[2 * i];
+        const y = c.spots[2 * i + 1];
+        let best = Infinity;
+        for (let k = 0; k < pm.label.length; k++) {
+          if (pm.label[k] < 0 || pm.provinces[pm.label[k]].kind !== 'sea') continue;
+          best = Math.min(best, Math.hypot(pm.grid.x0 + (k % pm.grid.w) * pm.grid.px - x, pm.grid.y0 + Math.floor(k / pm.grid.w) * pm.grid.px - y));
+        }
+        expect(best).toBeLessThan(pm.grid.px * 1.5);
+      });
+    }
+    expect(coastal).toBeGreaterThan(10);
   });
 
   it('fits every county border to its province: it ends on the province’s outline, never short of it or past it', () => {
@@ -464,7 +506,9 @@ describe('roads within and between counties (stage 6)', () => {
       return st;
     };
     const seat1 = mk(c1, 0, 'Ford', 900);
-    const small = mk(c1, 1, 'Woodend', 200);
+    // Its spot furthest from the seat's.
+    const far = [...Array(c1.spots.length / 2).keys()].slice(1).reduce((b, i) => (Math.hypot(c1.spots[2 * i] - c1.spots[0], c1.spots[2 * i + 1] - c1.spots[1]) > Math.hypot(c1.spots[2 * b] - c1.spots[0], c1.spots[2 * b + 1] - c1.spots[1]) ? i : b), 1);
+    const small = mk(c1, far, 'Woodend', 200);
     const seat2 = mk(c2, 0, 'Saltmarsh', 700);
     const key = String(pm.provinces[c1.province].id);
     const site = { id: sim.nextId++, name: 'Barley', x: c1.spots[4], y: c1.spots[5], pop: 80, founded: 0, culture: '' };
@@ -513,12 +557,13 @@ describe('roads within and between counties (stage 6)', () => {
       st.techs = ['wheel'];
       st.economy!.stores = { ...st.economy!.stores, [env.resInfo.find((r) => r.category === 'Wood')!.id]: 500 };
     }
-    for (const k of p1.cells) [sim.way[k], sim.traffic[k]] = [1, 50];
+    // (The two ways may share their first stretch, out of the seat.)
     for (const k of p2.cells) [sim.way[k], sim.traffic[k]] = [0, 0];
+    for (const k of p1.cells) [sim.way[k], sim.traffic[k]] = [1, 50];
     const log: string[] = [];
     waysYear({ sim, env, lib, cellAt: (x, y) => landCell(env, x, y), log: (t) => log.push(t), countyRoads: roads });
     expect(p1.cells.filter((k) => sim.way[k] === 2).length).toBeGreaterThan(0);
-    expect(p2.cells.every((k) => sim.way[k] < 2)).toBe(true);
+    expect(p2.cells.filter((k) => !p1.cells.includes(k)).every((k) => sim.way[k] < 2)).toBe(true);
     expect(log.some((t) => /Ford began a county cart track toward Woodend/.test(t))).toBe(true);
   });
 });

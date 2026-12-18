@@ -1783,6 +1783,17 @@ Work order:
 
 On the stand-in world over 220 years: 479 settlements, 454,000 in the countryside and 258,000 in the settlements, everyone fed at about 0.98, at the usual speed.
 
+**Built: step 2, spots spread evenly, with water spots** (`core/counties.ts` `spotsOf`, `County.spotWater`; `core/provinces.ts` `ProvinceMap.river`; `ui/provinces.ts`).
+
+- **Sampled finely.** A county is only a dozen or so points of the provinces' grid, too coarse to space spots evenly on. Each point is sampled 4 × 4, keeping the samples inside the province's own outline and out of any river's water.
+- **Water spots.** Samples by water can be water spots. By a river (big or small, the river as drawn): on the points it runs through. By the sea or a lake: those nearest its shore. Where a county has water, about a quarter of its spots (at least one) stand along it. The first is the one nearest the county's middle, and each next is the furthest along the water from those chosen, but only while the water runs on far enough (at least half an even spacing from the others). Each spot knows its water ('coast', 'lake', 'river' or none), for ports and bridges.
+- **Even spacing.** The rest are spread through the county, each the sample furthest from those chosen, then evened out six times. Each moves to the middle of the samples nearest it (never onto another spot's), while the water spots stay where they are. So a county with ten spots and a river through it still has its spots evenly through it, a few of them along the river. The first spot is still the one nearest the county's middle.
+- **On the map.** The Provinces map draws water spots in blue, the rest dark.
+- **Checked.** No two spots of a county stand closer than a third of an even spacing. A county on the sea has coast spots (about a quarter, at least one), each next to the sea, and a county with no water has none. Counties the river runs through have river spots beside it, never in its water.
+
+On the stand-in world over 220 years: 510 settlements (479 before), 520,000 in the countryside and 380,000 in the settlements, everyone fed at about 0.99.
+
+
 ### 8.2 Species, races and the creator
 - **Species** set the biological base: the environments they live best in, and fixed traits.
 - **Races** are the individual peoples within a species, each a variation on the species, with its own preferences and traits.

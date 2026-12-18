@@ -69,6 +69,8 @@ export function createProvinces(d: ProvincesDeps): Provinces {
   /** Borders between the counties of a province (counties.ts), drawn thinner once zoomed in. */
   let countyLines: Path2D | null = null;
   let countySpots: number[] = [];
+  /** Each spot's water ('' none; counties.ts). */
+  let countySpotWater: string[] = [];
   let seaLines: Path2D | null = null;
   let coastLines: Path2D | null = null;
   let colours: string[] = [];
@@ -168,6 +170,7 @@ export function createProvinces(d: ProvincesDeps): Provinces {
       for (let i = 2; i < b.length; i += 2) countyLines.lineTo(b[i], b[i + 1]);
     }
     countySpots = cm.counties.flatMap((c) => c.spots);
+    countySpotWater = cm.counties.flatMap((c) => c.spotWater);
     seaLines = new Path2D();
     coastLines = new Path2D();
     const wet = (i: number) => i >= 0 && (m.provinces[i].kind === 'sea' || m.provinces[i].kind === 'river');
@@ -412,8 +415,9 @@ export function createProvinces(d: ProvincesDeps): Provinces {
           g.stroke(countyLines);
           g.restore();
           if (scale > 0.5) {
-            g.fillStyle = 'rgba(36,28,20,0.45)';
             for (let i = 0; i < countySpots.length; i += 2) {
+              // Spots by water (ports, bridges) in blue; the rest dark.
+              g.fillStyle = countySpotWater[i / 2] ? 'rgba(24,82,150,0.8)' : 'rgba(36,28,20,0.45)';
               g.beginPath();
               g.arc(countySpots[i], countySpots[i + 1], px * 1.6, 0, Math.PI * 2);
               g.fill();

@@ -180,6 +180,8 @@ export interface ProvinceMap {
   /** Each province's outline as closed rings (km). */
   rings: number[][][];
   saved: SavedProvinces;
+  /** Rivers at each fine point (1 a river, 2 a big one with provinces): where the land is next to fresh water. */
+  river?: Uint8Array;
 }
 
 export const OFF_MAP = -3;
@@ -801,7 +803,7 @@ function finish(st: Stage, cl: Climate, sizeMi: number, seaFactor: number, edits
     ...(edits.length ? { edits } : {}),
     ...(Object.keys(riverIds).length ? { riverIds } : {}),
   };
-  return { grid, wrapKm: g.wrapKm, label, provinces, borders, rings, saved };
+  return { grid, wrapKm: g.wrapKm, label, provinces, borders, rings, saved, river: g.river };
 }
 
 /** Zones smaller than about a fifth of a province join the zone they border most (see generateProvinces). */
