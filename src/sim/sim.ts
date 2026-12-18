@@ -22,6 +22,7 @@ import { economyMonth, forgetReach, ledgerMonth, newEconomy } from './economy';
 import { countyQuarter, countyTowns, dealsMonth } from './ledger';
 import { baseWorth, caravansDay, linksYear, tradeMonth, type TradeContext } from './trade';
 import { courtYear, payWorks } from './court';
+import { countyRoads, countyWalkLinks } from './countyroads';
 import { keepEvents, tagEvent } from './chronicle';
 import { WAYS, waysYear } from './ways';
 import { markThinned, thinned } from './thinned';
@@ -1618,7 +1619,9 @@ function yearly(sim: SimState, env: Env, lib: Library, info: Info): void {
   warsYear(warContext(sim, env, lib, info));
   // Village paths: every settlement and farm village walks to those within a day's walk, by way of
   // any on the way; the paths wear the land, and trails form where they are busiest (roads.ts).
-  villagePaths(sim, env, DAY_WALK, PATH_WEAR, (x, y) => landCell(env, x, y), (ax, ay, bx, by) => dist(env, ax, ay, bx, by));
+  // With counties, the county network: each place to its county's seat, seats to neighbouring seats (countyroads.ts).
+  const km = (ax: number, ay: number, bx: number, by: number) => dist(env, ax, ay, bx, by);
+  const paths = villagePaths(sim, env, DAY_WALK, PATH_WEAR, (x, y) => landCell(env, x, y), km, env.pmap ? (places) => countyWalkLinks(sim, env, places, km) : undefined);
   // Trails from use; roads and railways built, kept up, or let go; bridges by settled realms (ways.ts).
   const clanById = new Map(sim.clans.map((q) => [q.id, q]));
   // On the ledger, works are the county's: its settlements give the materials, its lord (or the crown) pays for them (court.ts).
@@ -1627,7 +1630,7 @@ function yearly(sim: SimState, env: Env, lib: Library, info: Info): void {
   for (const towns of groups.values()) for (const t of towns) countyOfTown.set(t.id, towns);
   waysYear({
     sim, env, lib, cellAt: (x, y) => cellOf(env, x, y), log: (text, x, y) => log(sim, text, x, y), royalRoads: [...royalRoads, ...pactRoads], bridges: (st) => !!clanById.get(st.clan) && !tribalRule(lib, clanById.get(st.clan)!),
-    ...(env.pmap ? { county: (st: Settlement) => countyOfTown.get(st.id) ?? [], paid: (st: Settlement, taken: Map<Settlement, Record<string, number>>, royal: boolean) => payWorks(sim, env, st, taken, royal) } : {}),
+    ...(env.pmap ? { county: (st: Settlement) => countyOfTown.get(st.id) ?? [], paid: (st: Settlement, taken: Map<Settlement, Record<string, number>>, royal: boolean) => payWorks(sim, env, st, taken, royal), countyRoads: countyRoads(sim, env, paths) } : {}),
   });
   // Ways fade unless they are used; routes long unused are forgotten.
   for (let k = 0; k < sim.traffic.length; k++) sim.traffic[k] *= 0.85;

@@ -337,9 +337,9 @@ export function walkPlaces(sim: SimState): WalkPlace[] {
 }
 
 /** The walking network's links (no wear): for drawing. */
-export function walkingNetwork(sim: SimState, range: number, dist: (ax: number, ay: number, bx: number, by: number) => number): { a: WalkPlace; b: WalkPlace }[] {
+export function walkingNetwork(sim: SimState, range: number, dist: (ax: number, ay: number, bx: number, by: number) => number, links?: (places: WalkPlace[]) => [number, number][]): { a: WalkPlace; b: WalkPlace }[] {
   const places = walkPlaces(sim);
-  return walkingLinks(places, range, dist).map(([i, j]) => ({ a: places[i], b: places[j] }));
+  return (links ? links(places) : walkingLinks(places, range, dist)).map(([i, j]) => ({ a: places[i], b: places[j] }));
 }
 
 /** Village paths found, by pair of places (kept while neither moves). */
@@ -352,13 +352,14 @@ const pathCache = new WeakMap<SimState, Map<string, { ax: number; ay: number; bx
  * together the wear adds up, so trails form along the busiest. Longer paths (settlement to
  * settlement) follow the easiest way over the land; short ones run straight. Returns the paths.
  */
-export function villagePaths(sim: SimState, env: Env, range: number, wear: number, cellAt: (x: number, y: number) => number, dist: (ax: number, ay: number, bx: number, by: number) => number): WalkPath[] {
+export function villagePaths(sim: SimState, env: Env, range: number, wear: number, cellAt: (x: number, y: number) => number, dist: (ax: number, ay: number, bx: number, by: number) => number, links?: (places: WalkPlace[]) => [number, number][]): WalkPath[] {
   const places = walkPlaces(sim);
   let cache = pathCache.get(sim);
   if (!cache) pathCache.set(sim, (cache = new Map()));
   const out: WalkPath[] = [];
   const used = new Set<string>();
-  for (const [i, j] of walkingLinks(places, range, dist)) {
+  // With counties, the county network (countyroads.ts): each place to its county's seat, seats to neighbouring seats.
+  for (const [i, j] of links ? links(places) : walkingLinks(places, range, dist)) {
     const a = places[i];
     const b = places[j];
     const key = `${a.key}|${b.key}`;

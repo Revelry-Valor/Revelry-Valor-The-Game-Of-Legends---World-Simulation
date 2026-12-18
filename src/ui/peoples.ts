@@ -36,6 +36,7 @@ import { govOf, preferredGov, realmName, rulerTitle } from '../sim/nations';
 import { chainOf, lordTitle, NATURES, RATE_MAX, RATE_MIN, setLord, titleName, topRank } from '../sim/court';
 import { chronicle, countyStory, lordStory, settlementStory } from '../sim/chronicle';
 import { openChronicle, type ChronicleFocus } from './chronicle';
+import { countyWalkLinks } from '../sim/countyroads';
 import { opinionText, opinionWord, PACT_NAMES, relationOf } from '../sim/politics';
 import { faithColour, faithOf, ORGANIZATION_WORDS, realmFaith } from '../sim/faith';
 import { activeWars, overlordOf, REASON_WORDS, sideOf, tributariesOf, tributeLordOf, TRIBUTE_CRUSHING, vassalsOf, WALL_NAMES, wallLevel, warOutlook, type WarContext } from '../sim/wars';
@@ -1824,7 +1825,8 @@ export function createPeoples(d: PeoplesDeps): Peoples {
         if (e.wrapKm) dx = Math.min(dx, e.wrapKm - dx);
         return Math.hypot(dx, by - ay);
       };
-      pathsMemo = { key, net: walkingNetwork(s, DAY_WALK, km) };
+      // With counties, the county network: each place to its county's seat, seats to neighbouring seats.
+      pathsMemo = { key, net: walkingNetwork(s, DAY_WALK, km, e.pmap ? (places) => countyWalkLinks(s, e, places, km) : undefined) };
     }
     return pathsMemo.net;
   };

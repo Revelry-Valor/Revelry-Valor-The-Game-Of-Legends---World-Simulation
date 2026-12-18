@@ -1689,7 +1689,7 @@ Work order:
 3. Lords and the court: the chain of land, taxes, natures and orders (built).
 4. Sieges, roads and technology moved onto the ledger (built).
 5. Cards and the log at lore level (built).
-6. Roads within and between counties.
+6. Roads within and between counties (built).
 7. Culture, faith and language by province, like races.
 
 **Built: stage 1, the county ledger** (`sim/ledger.ts`; `sim/economy.ts` `scanRates`, `needsRescan`, `ledgerMonth`; `sim/sim.ts`; saved as `ledger`). With counties, settlements no longer reckon their jobs every month.
@@ -1742,6 +1742,15 @@ On the stand-in world over 220 years, against the same world before this stage: 
 - **The chronicle.** A Chronicle button on the map (beside History), and "Open the chronicle" under What has happened, open the annals year by year, newest first. They can be filtered by realm, by kind (chips), by words, by years, and to major events only. Major events are in bold. Clicking an event selects the settlement where it happened. "Copy as text" and "Save as a file" give the chronicle as Markdown: a title, any story heading it, then the events under each year, major ones in bold. That is for notes, writing and campaigns.
 - **Stories.** A settlement's card has "Its story": a few lines of prose on what it is (size, people, culture, founding, capital), where it stands and who holds it ("held by Baron … , under Count … , under King …"), what it lives by, its lord's order and its county's role, what it buys and sells in its county, its standing trades, a siege, and scholars. Then come the last few events naming it, and its county's story: land and room, holders, settlements and farm villages, market and fees, trade partners, shortages, and what it lives by. Buttons open its own chronicle (events naming it) and its county's chronicle (events in that county), each headed by its story, or copy the story as text.
 - **Lords and realms.** Clicking a lord in a realm's court opens their story: title, house, age, nature, what they hold, whom they answer to and how many answer to them, their rate, takings, payments, spending and wealth, and their order. It also shows the last events naming them, their chronicle, and a copy button. A realm's card has "Its chronicle" (events on its land).
+
+**Built: stage 6, roads within and between counties** (`sim/countyroads.ts`; `sim/roads.ts` `villagePaths`, `walkingNetwork`; `sim/ways.ts`; `sim/sim.ts`; `ui/peoples.ts`).
+
+- **The county network.** With counties, the walking network follows them, in place of "every place to those within a day's walk". Every settlement and farm village walks to its county's seat, the main settlement: the seat of its title, else its market on the road, else its biggest settlement. A county with no settlement walks to its biggest farm village. The seats of neighbouring counties (counties sharing a border, worked out from the county map) walk to one another. Places more than 60 km from their seat, and seats more than 100 km apart, are not linked.
+- **Wear and trails.** These paths wear the land as village paths did, more between bigger places. Trails form where they are busiest. Traders go by the same network, striking out across country only where it doesn't reach. The map's walking paths show the county network.
+- **County roads.** Each year, where a county path has worn into a trail along most of its way (three fifths), the county's seat makes it into the best way it knows (a cart track with the wheel, a paved road with roads, a railway), a few points of the grid a year. That means from the seat out to each settlement of its county, and its own half of the way toward each neighbouring seat, so neighbours' halves meet. The materials and their cost come from the county, as in stage 4: its settlements give them and its lord pays. The log tells of it ("Ford began a county cart track toward Woodend."). Trade routes and royal roads are built as before.
+- **Without counties** the old walking links hold.
+
+On the stand-in world over 220 years, against the same world before this stage: 3,234 points of trail (2,474), and 142 points of paved road made by counties (none before: that world never learned the wheel, but learned roads late). There were 458 settlements (410), 641,000 in the countryside (462,000) and 507,000 in the settlements (313,000), with 68 great cities and the first 4 larger still. Everyone was fed at about 0.99, with no ruins, at the same speed. The busier county paths wear more trails, which makes travel and settling easier along them, and the world grows larger for it.
 
 ### 8.2 Species, races and the creator
 - **Species** set the biological base: the environments they live best in, and fixed traits.

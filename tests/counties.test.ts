@@ -12,9 +12,12 @@ import { addDawnCity, makeRoom, newSim, raceInfo } from '../src/sim/sim';
 import { countyProduction, countyUse, roomOfTier, settlementMakes, spotFor } from '../src/sim/countyroom';
 import { countyKey, countyQuarter, countyTowns, dealsMonth, gatesOf, MARKET_FEE } from '../src/sim/ledger';
 import { caravansDay, linksYear, tradeMonth, type TradeContext } from '../src/sim/trade';
+import { countyNeighbours, countyRoads, countySeats, countyWalkLinks } from '../src/sim/countyroads';
+import { straightCells, walkPlaces } from '../src/sim/roads';
+import { waysYear } from '../src/sim/ways';
 import { landCell } from '../src/sim/env';
 import { needsRescan, resInfoOf } from '../src/sim/economy';
-import type { Economy } from '../src/sim/state';
+import type { Economy, Settlement } from '../src/sim/state';
 
 const settings = defaultSettings({ widthKm: 3000, heightKm: 2000, northLatitude: 45, seed: 12 });
 const surface: Surface = { strokes: [], nextId: 1 };
@@ -407,5 +410,85 @@ describe('trade between counties through their markets on the road (stage 2)', (
     linksYear(c);
     expect(sim.links).toHaveLength(1);
     expect(sim.links![0].a).toBe(m1.id);
+  });
+});
+
+describe('roads within and between counties (stage 6)', () => {
+  let env: Env;
+  let lib: Library;
+  beforeAll(() => {
+    lib = defaultLibrary();
+    env = buildEnv(computeClimate(surface, settings), lib, surface, pm);
+  }, 120000);
+  /** Two neighbouring counties: a seat and a smaller town in the first, a seat in the second, and a farm village in the first. */
+  const world = () => {
+    const cm = countiesOf(pm);
+    const c1 = cm.counties.find((q) => q.room >= 4 && Math.abs(q.x - 1500) < 500 && q.spots.length >= 4)!;
+    const nb = countyNeighbours(pm)[c1.index];
+    const c2 = cm.counties.filter((q) => nb.has(q.index) && q.spots.length >= 2).sort((p, q) => Math.hypot(p.x - c1.x, p.y - c1.y) - Math.hypot(q.x - c1.x, q.y - c1.y))[0];
+    const sim = newSim(env, 31);
+    const human = lib.species.find((s) => s.name === 'Human')!.races[0].id;
+    const mk = (c: typeof c1, i: number, name: string, pop: number) => {
+      const st = addDawnCity(sim, env, lib, human, c.spots[2 * i], c.spots[2 * i + 1], pop)!;
+      [st.name, st.holyTo, st.fed] = [name, [], 1];
+      return st;
+    };
+    const seat1 = mk(c1, 0, 'Ford', 900);
+    const small = mk(c1, 1, 'Woodend', 200);
+    const seat2 = mk(c2, 0, 'Saltmarsh', 700);
+    const key = String(pm.provinces[c1.province].id);
+    const site = { id: sim.nextId++, name: 'Barley', x: c1.spots[4], y: c1.spots[5], pop: 80, founded: 0, culture: '' };
+    ((sim.sites ??= {})[key] ??= []).push(site);
+    return { cm, c1, c2, sim, seat1, small, seat2, siteKey: `v${key}:${site.id}` };
+  };
+  const km = (ax: number, ay: number, bx: number, by: number) => Math.hypot(ax - bx, ay - by);
+
+  it('knows which counties border one another', () => {
+    const nb = countyNeighbours(pm);
+    nb.forEach((set, a) => { for (const b of set) expect(nb[b].has(a)).toBe(true); });
+    expect(nb.filter((q) => q.size > 0).length).toBeGreaterThan(countiesOf(pm).counties.length * 0.9);
+  });
+
+  it('takes a county’s seat from its title, else its market on the road, else its biggest settlement', () => {
+    const { c1, sim, seat1, small } = world();
+    expect(countySeats(sim, env).get(c1.index)).toBe(seat1);
+    (sim.ledger ??= {})[countyKey(env, c1.index)] = { wealth: 0, deals: [], short: {}, gate: small.id };
+    expect(countySeats(sim, env).get(c1.index)).toBe(small);
+    (sim.titles ??= {})[`c:${countyKey(env, c1.index)}`] = { holder: -1, clan: 0, liege: '', since: 0, seat: seat1.id };
+    expect(countySeats(sim, env).get(c1.index)).toBe(seat1);
+  });
+
+  it('walks each place to its county’s seat, and seats to neighbouring seats', () => {
+    const { sim, seat1, small, seat2, siteKey } = world();
+    const places = walkPlaces(sim);
+    const links = countyWalkLinks(sim, env, places, km).map(([i, j]) => [places[i].key, places[j].key].sort().join('|'));
+    const pair = (a: string, b: string) => [a, b].sort().join('|');
+    expect(links).toContain(pair(`s${small.id}`, `s${seat1.id}`));
+    expect(links).toContain(pair(`s${seat1.id}`, `s${seat2.id}`));
+    expect(links).toContain(pair(siteKey, `s${seat1.id}`));
+    // No way of its own from a county's lesser town to the next county's seat.
+    expect(links).not.toContain(pair(`s${small.id}`, `s${seat2.id}`));
+  });
+
+  it('makes roads where the county’s paths are busy: the seat out to its towns, and each seat its half toward its neighbour', () => {
+    const { sim, seat1, small, seat2 } = world();
+    const cells = (a: Settlement, b: Settlement) => straightCells(env, a.x, a.y, b.x, b.y, (x, y) => landCell(env, x, y));
+    const p1 = { a: { key: `s${small.id}`, x: small.x, y: small.y, pop: small.pop }, b: { key: `s${seat1.id}`, x: seat1.x, y: seat1.y, pop: seat1.pop }, cells: cells(small, seat1) };
+    const p2 = { a: { key: `s${seat1.id}`, x: seat1.x, y: seat1.y, pop: seat1.pop }, b: { key: `s${seat2.id}`, x: seat2.x, y: seat2.y, pop: seat2.pop }, cells: cells(seat1, seat2) };
+    const roads = countyRoads(sim, env, [p1, p2]);
+    expect(roads.filter((r) => !r.half).map((r) => [r.from.name, r.to.name])).toEqual([['Ford', 'Woodend']]);
+    expect(roads.filter((r) => r.half).map((r) => [r.from.name, r.to.name])).toEqual([['Ford', 'Saltmarsh'], ['Saltmarsh', 'Ford']]);
+    // The seat knows the wheel and has wood: the busy way becomes a cart track, the quiet one stays.
+    for (const st of [seat1, seat2]) {
+      st.techs = ['wheel'];
+      st.economy!.stores = { ...st.economy!.stores, [env.resInfo.find((r) => r.category === 'Wood')!.id]: 500 };
+    }
+    for (const k of p1.cells) [sim.way[k], sim.traffic[k]] = [1, 50];
+    for (const k of p2.cells) [sim.way[k], sim.traffic[k]] = [0, 0];
+    const log: string[] = [];
+    waysYear({ sim, env, lib, cellAt: (x, y) => landCell(env, x, y), log: (t) => log.push(t), countyRoads: roads });
+    expect(p1.cells.filter((k) => sim.way[k] === 2).length).toBeGreaterThan(0);
+    expect(p2.cells.every((k) => sim.way[k] < 2)).toBe(true);
+    expect(log.some((t) => /Ford began a county cart track toward Woodend/.test(t))).toBe(true);
   });
 });

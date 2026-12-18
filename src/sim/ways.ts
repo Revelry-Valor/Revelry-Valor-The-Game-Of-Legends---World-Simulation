@@ -168,7 +168,12 @@ export interface WaysContext {
   /** On the ledger: the settlements of a builder's county (materials come from all of them), and the works paid for (court.ts `payWorks`). */
   county?: (st: Settlement) => Settlement[];
   paid?: (st: Settlement, taken: Map<Settlement, Record<string, number>>, royal: boolean) => void;
+  /** County roads to make where busy (countyroads.ts): from a seat out to its settlements, and each seat's half of the way to its neighbours. */
+  countyRoads?: { from: Settlement; to: Settlement; cells: number[]; half: boolean }[];
 }
+
+/** Share of a county road's way that must be worn into a trail before its lord makes it a road. */
+export const COUNTY_ROAD_BUSY = 0.6;
 
 /** Each year: trails form and fade with use; keepers pay upkeep or their ways fall back; busy routes are improved. */
 export function waysYear(c: WaysContext): void {
@@ -248,6 +253,14 @@ export function waysYear(c: WaysContext): void {
     const b = sim.settlements.find((q) => q.id === to && !q.ruined);
     if (a && b) buildToward(c, a, b, 'royal ');
   }
+  // County roads: where the county's paths have worn into trails along most of the way, its seat
+  // makes them the best way it can (out to its settlements, and its half toward each neighbour).
+  for (const r of c.countyRoads ?? []) {
+    if (r.from.ruined || r.to.ruined || r.from.besieged) continue;
+    const cells = r.half ? r.cells.slice(0, Math.ceil(r.cells.length / 2)) : r.cells;
+    if (!cells.length || cells.filter((k) => sim.way[k] >= 1).length < cells.length * COUNTY_ROAD_BUSY) continue;
+    buildToward(c, r.from, r.to, 'county ', cells, r.half);
+  }
 }
 
 /**
@@ -255,7 +268,8 @@ export function waysYear(c: WaysContext): void {
  * and pay for: along the way traders take (or the easiest way, roads.ts), and only where it is
  * already in use (a worn trail at least). Nobody builds a road nobody walks.
  */
-function buildToward(c: WaysContext, from: Settlement, to: Settlement, kind = '', path?: number[]): void {
+function buildToward(c: WaysContext, from: Settlement, to: Settlement, kind = '', path?: number[], half = false): void {
+  const royal = kind === 'royal ';
   const { sim, env, lib } = c;
   const best = bestWay(lib, from);
   if (best.tier < 2) return;
@@ -270,24 +284,24 @@ function buildToward(c: WaysContext, from: Settlement, to: Settlement, kind = ''
     if (sim.way[k] < 1) continue;
     if (sim.way[k] >= best.tier) {
       // An old road over an unbridged river: bridge it when it can.
-      if (crossing(cells, i, env.fresh) && !sim.bridge?.[k] && c.bridges?.(from) && knows(lib, from, 'bridges') && pay(c, from, BRIDGE_COST, !!kind)) {
+      if (crossing(cells, i, env.fresh) && !sim.bridge?.[k] && c.bridges?.(from) && knows(lib, from, 'bridges') && pay(c, from, BRIDGE_COST, royal)) {
         (sim.bridge ??= new Uint8Array(env.n))[k] = 1;
         built++;
         c.log(`${from.name} built a bridge on the way to ${to.name}.`, from.x, from.y);
       }
       continue;
     }
-    if (!pay(c, from, scale(buildCost(best.tier, best.tech), env.step), !!kind)) break;
+    if (!pay(c, from, scale(buildCost(best.tier, best.tech), env.step), royal)) break;
     const first = !cells.some((q) => sim.way[q] >= best.tier);
     sim.way[k] = best.tier;
     sim.wayKeeper[k] = from.id;
     built++;
     // A river on the way: a realm that knows how bridges it (to shorten the way between its towns, draw trade, or as a pact's term).
-    if (crossing(cells, i, env.fresh) && !sim.bridge?.[k] && c.bridges?.(from) && knows(lib, from, 'bridges') && pay(c, from, BRIDGE_COST, !!kind)) {
+    if (crossing(cells, i, env.fresh) && !sim.bridge?.[k] && c.bridges?.(from) && knows(lib, from, 'bridges') && pay(c, from, BRIDGE_COST, royal)) {
       (sim.bridge ??= new Uint8Array(env.n))[k] = 1;
       c.log(`${from.name} built a bridge on the way to ${to.name}.`, from.x, from.y);
     }
     if (first) c.log(`${from.name} began ${best.tier === 4 ? `a ${kind}railway` : `a ${kind}${WAYS[best.tier].name.toLowerCase()}`} toward ${to.name}.`, from.x, from.y);
   }
-  if (built && cells.every((q) => sim.way[q] >= best.tier || !env.land[q])) c.log(`The ${kind}${WAYS[best.tier].name.toLowerCase()} between ${from.name} and ${to.name} is finished.`, to.x, to.y);
+  if (built && !half && cells.every((q) => sim.way[q] >= best.tier || !env.land[q])) c.log(`The ${kind}${WAYS[best.tier].name.toLowerCase()} between ${from.name} and ${to.name} is finished.`, to.x, to.y);
 }
