@@ -356,13 +356,24 @@ export function fromCountry(sim: SimState, env: Env, p: number, race: string, n:
 }
 
 /**
- * Once a year: each province's wild folk brought in line with the density there (by race), their
- * make-up mixing a little with the neighbouring provinces' as families spread. Where a race lives
- * in the wild with no make-up known (it spread there this year), it takes its neighbours', else its
- * nearest kin town's.
+ * Once a year: each province's wild folk brought in line with the density there (by race). Who
+ * they are moves with the people (REDESIGN.md, "The county economy", stage 7): with the year's
+ * flows between provinces (density.ts `yearFlows`), those who came bring their province's make-up
+ * and the rest are those who were there; without them, the make-up mixes a little with the
+ * neighbouring provinces'. Where a race lives in the wild with no make-up known, it takes its
+ * neighbours', else its nearest kin town's. A province the author locked keeps its make-up.
  */
-export function countryYear(sim: SimState, env: Env, nearestKin: (race: string, x: number, y: number) => Holder | null): void {
+export function countryYear(sim: SimState, env: Env, nearestKin: (race: string, x: number, y: number) => Holder | null, flows?: Map<string, number>): void {
   const P = env.prov;
+  const locked = (p: number) => !!sim.provLock?.[countryKey(env, p)];
+  // Arrivals this year, by province and race: from where, and how many.
+  const inflow = new Map<string, [number, number][]>();
+  for (const [k, n] of flows ?? []) {
+    const [race, a, b] = k.split('|');
+    const key = `${b}|${race}`;
+    (inflow.get(key) ?? inflow.set(key, []).get(key)!).push([Number(a), n]);
+  }
+  const byFlow = !!flows?.size;
   const dens = sim.density ?? {};
   const races = Object.keys(dens);
   // Wild people by province and race.
@@ -390,13 +401,27 @@ export function countryYear(sim: SimState, env: Env, nearestKin: (race: string, 
     const own = before.get(p) ?? [];
     for (const [race, n] of byRace) {
       if (n < 1) continue;
-      const mix: Pop[] = [];
+      let mix: Pop[] = [];
       for (const q of own) if (q.race === race) addPop(mix, q);
       const ownN = total(mix);
-      for (let i = P.nbStart[p]; i < P.nbStart[p + 1]; i++) {
-        const nb = before.get(P.nb[i]);
-        if (!nb) continue;
-        for (const q of nb) if (q.race === race) addPop(mix, { ...q, n: q.n * (ownN > 0 ? COUNTRY_MIX : 1) });
+      const ofRace = (from: number) => (before.get(from) ?? []).filter((q) => q.race === race);
+      if (locked(p) && ownN > 0) {
+        // Locked: as it was.
+      } else if (byFlow) {
+        // Those who came bring who they are; the rest are those who were here.
+        const ins = inflow.get(`${p}|${race}`) ?? [];
+        const inN = ins.reduce((t, [, f]) => t + f, 0);
+        const parts: Pop[] = [];
+        if (ownN > 0) for (const q of mix) addPop(parts, { ...q, n: (q.n / ownN) * Math.max(0, n - inN) });
+        for (const [from, f] of ins) {
+          const src = ofRace(from);
+          const t = total(src);
+          if (t > 0) for (const q of src) addPop(parts, { ...q, n: (q.n / t) * f });
+        }
+        if (total(parts) > 0) mix = parts;
+        else for (let i = P.nbStart[p]; i < P.nbStart[p + 1]; i++) for (const q of ofRace(P.nb[i])) addPop(mix, q);
+      } else {
+        for (let i = P.nbStart[p]; i < P.nbStart[p + 1]; i++) for (const q of ofRace(P.nb[i])) addPop(mix, { ...q, n: q.n * (ownN > 0 ? COUNTRY_MIX : 1) });
       }
       if (total(mix) <= 0) {
         const kin = nearestKin(race, P.x[p], P.y[p]);
@@ -416,4 +441,63 @@ export function provincePops(sim: SimState, env: Env, p: number, provOf: (st: Se
   for (const q of sim.country?.[countryKey(env, p)] ?? []) addPop(out, q);
   for (const st of sim.settlements) if (!st.ruined && st.pops && provOf(st) === p) for (const q of st.pops) addPop(out, q);
   return out;
+}
+
+/** A year's share of a province's wild folk drawn to the faith of its towns, at most (when the towns far outnumber the wild folk). */
+export const FAITH_PULL = 0.05;
+
+/**
+ * Once a year: each province's wild folk drawn toward the faiths of its towns (REDESIGN.md, "The
+ * county economy", stage 7), by how many the towns hold against the wild folk: priests, markets and
+ * festivals reach the country round them. A province the author locked keeps its faiths.
+ */
+export function countryFaithYear(sim: SimState, env: Env, provOf: (st: Settlement) => number): void {
+  const towns = new Map<number, Map<string, number>>();
+  for (const st of sim.settlements) {
+    if (st.ruined || st.layer || !st.pops) continue;
+    const p = provOf(st);
+    if (p < 0) continue;
+    const m = towns.get(p) ?? towns.set(p, new Map()).get(p)!;
+    for (const q of st.pops) if (q.faith) m.set(q.faith, (m.get(q.faith) ?? 0) + q.n);
+  }
+  for (const [p, faiths] of towns) {
+    const key = countryKey(env, p);
+    const wild = sim.country?.[key];
+    if (!wild?.length || sim.provLock?.[key]) continue;
+    const T = [...faiths.values()].reduce((a, b) => a + b, 0);
+    const W = total(wild);
+    if (T <= 0 || W <= 0) continue;
+    const rate = (FAITH_PULL * T) / (T + W);
+    const out: Pop[] = [];
+    for (const q of wild) {
+      const m = q.n * rate;
+      addPop(out, { ...q, n: q.n - m });
+      for (const [f, t] of faiths) addPop(out, { ...q, faith: f, n: (m * t) / T });
+    }
+    sim.country![key] = tidy(out);
+  }
+}
+
+/**
+ * The author's brush (stage 7): a share of a province's wild folk (all races) made of a culture
+ * (speaking its tongue), a faith, or a tongue. Returns whether there were wild folk to change.
+ */
+export function paintCountry(sim: SimState, env: Env, p: number, what: 'culture' | 'faith' | 'language', value: string, share: number): boolean {
+  const key = countryKey(env, p);
+  const c = sim.country?.[key];
+  if (!c?.length) return false;
+  const out: Pop[] = [];
+  for (const q of c) {
+    const m = q.n * Math.max(0, Math.min(1, share));
+    addPop(out, { ...q, n: q.n - m });
+    const moved: Pop = { ...q, n: m };
+    if (what === 'culture') {
+      moved.culture = value;
+      moved.language = tongueOf(sim, value);
+      delete moved.material;
+    } else moved[what] = value;
+    addPop(out, moved);
+  }
+  sim.country![key] = tidy(out);
+  return true;
 }

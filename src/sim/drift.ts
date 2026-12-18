@@ -293,7 +293,7 @@ function convert(c: DriftContext, provinces: Set<number>, from: string, to: stri
   const P = env.prov;
   for (const p of provinces) {
     const k = String(P.ids[p]);
-    if (sim.country?.[k]) sim.country[k] = turn(sim.country[k])!;
+    if (sim.country?.[k] && !sim.provLock?.[k]) sim.country[k] = turn(sim.country[k])!;
   }
   // A clan whose people are now mostly the new culture is of it.
   for (const clan of sim.clans) {

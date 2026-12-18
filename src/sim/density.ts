@@ -445,6 +445,12 @@ function provinceMonth(c: DensityContext): void {
  * race takes to it). A province with several peopled neighbours fills from all of them. Land the
  * race can't live on at all is not entered.
  */
+/**
+ * Families who moved between provinces this year, by "race|from|to" (province indices): who they
+ * are (their culture, faith and tongue) goes with them (pops.ts `countryYear` reads and clears it).
+ */
+export const yearFlows = new WeakMap<SimState, Map<string, number>>();
+
 export function spreadProvinces(c: DensityContext, r: DensityRace, D: Float32Array, ate: Float32Array, raceId = ''): void {
   const { sim, env, left } = c;
   const P = env.prov;
@@ -510,9 +516,13 @@ export function spreadProvinces(c: DensityContext, r: DensityRace, D: Float32Arr
       continue;
     }
     const k = Math.min(1, (MAX_OUT * people[p]) / total);
+    let flows = yearFlows.get(sim);
+    if (!flows) yearFlows.set(sim, (flows = new Map()));
     for (const [q, n] of go) {
       into[q] += n * k;
       out[p] += n * k;
+      const fk = `${raceId}|${p}|${q}`;
+      flows.set(fk, (flows.get(fk) ?? 0) + n * k);
       if (knows) intoKnowing[q] += n * k;
     }
   }

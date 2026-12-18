@@ -11,6 +11,7 @@ import { addDawnCity, newSim } from '../src/sim/sim';
 import { bindProvinces, setHolder } from '../src/sim/land';
 import { chainOf, courtYear, NATURES, PATRON_SHARE, payWorks, RATE_MAX, RATE_MIN, rateOf, setLord, type CourtContext } from '../src/sim/court';
 import { payFrom } from '../src/sim/ways';
+import { countryFaithYear, countryYear, FAITH_PULL, paintCountry, sharesOf } from '../src/sim/pops';
 import { chronicle, chronicleText, countyStory, EVENTS_KEEP, isMajor, keepEvents, kindOf, lordStory, settlementStory, tagEvent } from '../src/sim/chronicle';
 import { countyAt } from '../src/core/counties';
 import { chanceOf, type TechContext } from '../src/sim/tech';
@@ -366,5 +367,75 @@ describe('the chronicle (stage 5)', () => {
     expect(ls.join(' ')).toMatch(/holds .*the county of Town1/);
     expect(ls.join(' ')).toMatch(/answers to (Count |Countess |King Aldric)/);
     void cap;
+  });
+});
+
+describe('culture, faith and tongue by province (stage 7)', () => {
+  /** A land province and a land neighbour, with wild folk of one race in each: the first of culture A, the second of B. */
+  const two = () => {
+    const sim = newSim(env, 5);
+    const P = env.prov;
+    let p = -1;
+    let q = -1;
+    for (let i = 0; i < P.count && p < 0; i++) {
+      if (P.kind[i] !== 0) continue;
+      for (let j = P.nbStart[i]; j < P.nbStart[i + 1]; j++) if (P.kind[P.nb[j]] === 0) [p, q] = [i, P.nb[j]];
+    }
+    const race = lib.species.find((s) => s.name === 'Human')!.races[0].id;
+    const D = new Float32Array(env.n);
+    const fill = (prov: number, n: number) => {
+      const cells = [...P.cells.subarray(P.start[prov], P.start[prov + 1])].filter((k) => env.land[k]);
+      for (const k of cells) D[k] = n / cells.length;
+    };
+    fill(p, 150);
+    fill(q, 100);
+    sim.density = { [race]: D };
+    const key = (i: number) => String(P.ids[i]);
+    sim.cultures = [{ id: 'A', name: 'Ash', language: 'Ashen' } as never, { id: 'B', name: 'Birch', language: 'Birchen' } as never];
+    sim.country = {
+      [key(p)]: [{ race, culture: 'A', language: 'Ashen', faith: 'f1', cls: 'commoner', n: 100 }],
+      [key(q)]: [{ race, culture: 'B', language: 'Birchen', faith: 'f2', cls: 'commoner', n: 100 }],
+    };
+    return { sim, p, q, race, key };
+  };
+  const share = (sim: SimState, k: string, what: 'culture' | 'faith' | 'language', v: string) => sharesOf(sim.country![k], what).find(([x]) => x === v)?.[1] ?? 0;
+
+  it('carries who the wild folk are with the families who move', () => {
+    const { sim, p, q, race, key } = two();
+    countryYear(sim, env, () => null, new Map([[`${race}|${q}|${p}`, 50]]));
+    expect(share(sim, key(p), 'culture', 'B')).toBeCloseTo(50 / 150, 2);
+    expect(share(sim, key(p), 'culture', 'A')).toBeCloseTo(100 / 150, 2);
+    // Where none moved, the make-up stays.
+    expect(share(sim, key(q), 'culture', 'B')).toBeCloseTo(1, 5);
+  });
+
+  it('keeps a locked province’s make-up as it is', () => {
+    const { sim, p, q, race, key } = two();
+    sim.provLock = { [key(p)]: true };
+    countryYear(sim, env, () => null, new Map([[`${race}|${q}|${p}`, 50]]));
+    expect(share(sim, key(p), 'culture', 'A')).toBeCloseTo(1, 5);
+    sim.settlements.push({ id: 900, name: 'Shrine', x: env.prov.x[p], y: env.prov.y[p], pop: 1000, pops: [{ race, culture: 'A', language: 'Ashen', faith: 'f3', cls: 'commoner', n: 1000 }] } as never);
+    countryFaithYear(sim, env, () => p);
+    expect(share(sim, key(p), 'faith', 'f3')).toBe(0);
+  });
+
+  it('draws the wild folk toward their towns’ faiths, by how many the towns hold', () => {
+    const { sim, p, race, key } = two();
+    sim.settlements.push({ id: 900, name: 'Shrine', x: env.prov.x[p], y: env.prov.y[p], pop: 1000, pops: [{ race, culture: 'A', language: 'Ashen', faith: 'f3', cls: 'commoner', n: 1000 }] } as never);
+    countryFaithYear(sim, env, (st) => (st.id === 900 ? p : -1));
+    expect(share(sim, key(p), 'faith', 'f3')).toBeCloseTo((FAITH_PULL * 1000) / 1100, 4);
+  });
+
+  it('paints a share of a province’s wild folk with a culture (and its tongue), a faith or a tongue', () => {
+    const { sim, p, key } = two();
+    expect(paintCountry(sim, env, p, 'culture', 'B', 0.5)).toBe(true);
+    expect(share(sim, key(p), 'culture', 'B')).toBeCloseTo(0.5, 5);
+    expect(share(sim, key(p), 'language', 'Birchen')).toBeCloseTo(0.5, 5);
+    paintCountry(sim, env, p, 'faith', 'f9', 1);
+    expect(share(sim, key(p), 'faith', 'f9')).toBeCloseTo(1, 5);
+    paintCountry(sim, env, p, 'language', 'Ashen', 1);
+    expect(share(sim, key(p), 'language', 'Ashen')).toBeCloseTo(1, 5);
+    expect(share(sim, key(p), 'culture', 'B')).toBeCloseTo(0.5, 5);
+    expect(paintCountry(sim, env, -1 as never, 'faith', 'f9', 1)).toBe(false);
   });
 });

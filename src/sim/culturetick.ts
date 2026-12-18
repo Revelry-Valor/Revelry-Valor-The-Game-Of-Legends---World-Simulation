@@ -307,7 +307,8 @@ export function cultureTick(c: TickContext): Map<number, ProvPress> {
   for (let p = 0; p < P.count; p++) {
     const key = String(P.ids[p]);
     const cp = sim.country?.[key];
-    if (cp?.length) sim.country![key] = shiftAll(cp, p, 'wild') ?? cp;
+    // A province the author locked keeps its make-up.
+    if (cp?.length && !sim.provLock?.[key]) sim.country![key] = shiftAll(cp, p, 'wild') ?? cp;
   }
   return press;
 }

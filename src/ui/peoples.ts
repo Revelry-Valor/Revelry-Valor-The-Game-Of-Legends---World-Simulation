@@ -30,7 +30,7 @@ import { openTimeline } from './timeline';
 import { langName, languageOf, speakers, speechOf } from '../sim/languages';
 import { bundleOf, familyName, levelOf, similarity, TRAITS, treeNearness } from '../sim/traits';
 import type { Army, Battle, Clan, LiveCulture, LiveFaith, LiveLanguage, RealmRelation, War } from '../sim/state';
-import type { Pop } from '../sim/pops';
+import { paintCountry, sharesOf, type Pop } from '../sim/pops';
 import { kindName, total, UNIT_KINDS } from '../sim/battle';
 import { govOf, preferredGov, realmName, rulerTitle } from '../sim/nations';
 import { chainOf, lordTitle, NATURES, RATE_MAX, RATE_MIN, setLord, titleName, topRank } from '../sim/court';
@@ -271,7 +271,11 @@ export function createPeoples(d: PeoplesDeps): Peoples {
   let selectedBattle: number | null = null;
   let mode: 'select' | 'add' = 'select';
   let addRace = '';
-  let addWhat: 'tribe' | 'dawn' | 'people' | 'lock' | 'cap' = 'tribe';
+  let addWhat: 'tribe' | 'dawn' | 'people' | 'lock' | 'cap' | 'culture' | 'faith' | 'language' = 'tribe';
+  /** The make-up brush (stage 7): the culture (id), faith (id) or tongue (name) to paint, and the share of the wild folk it takes. */
+  let addValue = '';
+  let addShare = 1;
+  const makeUp = () => addWhat === 'culture' || addWhat === 'faith' || addWhat === 'language';
   /** The lock brush locks (or, begun on a locked province, unlocks) for the whole stroke; the capacity brush sets this many (0: clears it). */
   let lockTo: boolean | null = null;
   let addCap = 1000;
@@ -319,6 +323,17 @@ export function createPeoples(d: PeoplesDeps): Peoples {
       if (lockTo) (s.provLock ??= {})[key] = true;
       else if (s.provLock) delete s.provLock[key];
       paintRev++;
+      d.redraw();
+      return;
+    }
+    if (addWhat === 'culture' || addWhat === 'faith' || addWhat === 'language') {
+      // Who its wild folk are: a share of them made of the chosen culture, faith or tongue.
+      if (!paintCountry(s, e, p, addWhat, addValue, addShare) && !warned) {
+        warned = true;
+        toast('No one lives in the wild there to change (settlements keep their own people).');
+      }
+      paintRev++;
+      d.changed();
       d.redraw();
       return;
     }
@@ -1526,6 +1541,16 @@ export function createPeoples(d: PeoplesDeps): Peoples {
         paintAt(x, y);
         return true;
       }
+      if (mode === 'add' && makeUp()) {
+        if (!addValue) {
+          toast('Choose what to paint first.');
+          return true;
+        }
+        painting = new Set();
+        warned = false;
+        paintAt(x, y);
+        return true;
+      }
       if (mode === 'add' && addWhat === 'people') {
         if (!addRace) {
           toast('Choose which race to add first.');
@@ -1691,7 +1716,16 @@ export function createPeoples(d: PeoplesDeps): Peoples {
             out.push({ label: it.label === 'People' ? 'Province people' : it.label, value: it.value });
           }
           const key = String(env.prov.ids[pi]);
-          if (s.provLock?.[key]) out.push({ label: 'Locked', value: 'by your hand: its people stay as they are' });
+          if (s.provLock?.[key]) out.push({ label: 'Locked', value: 'by your hand: its people stay as they are, and who they are' });
+          // Who its wild folk are (stage 7): cultures, faiths and tongues by share.
+          const wild = s.country?.[key] ?? [];
+          if (wild.length) {
+            const top = (k: 'culture' | 'faith' | 'language', name: (v: string) => string) => sharesOf(wild, k).filter(([v]) => v).slice(0, 3).map(([v, f]) => `${name(v)} ${Math.round(f * 100)}%`).join(', ');
+            const cu = top('culture', (v) => cultureOf(s, v)?.name ?? v);
+            const fa = top('faith', (v) => s.faiths?.find((q) => q.id === v)?.name ?? v);
+            const la = top('language', (v) => v);
+            out.push({ label: 'Wild folk', value: [cu && `cultures ${cu}`, fa && `faiths ${fa}`, la && `tongues ${la}`].filter(Boolean).join('; ') || 'none known' });
+          }
           if (s.provCap?.[key] !== undefined) out.push({ label: 'Capacity', value: `set by your hand: its land feeds ${s.provCap[key].toLocaleString()} people` });
           // Its county: who stands there, the room they take, and what its settlements produce (counties.ts).
           if (env.pmap) {
@@ -2649,22 +2683,39 @@ export function createPeoples(d: PeoplesDeps): Peoples {
       h('label', { class: 'field-row small' }, h('input', { type: 'checkbox', checked: follow, onchange: (e: Event) => { follow = (e.target as HTMLInputElement).checked; } }), 'Map follows the season'),
     );
 
+    /** The make-up brush's choices: what to paint, and how much of the wild folk it takes. */
+    const makeUpTool = (): HTMLElement => {
+      const s = sim!;
+      const opts: { value: string; label: string }[] =
+        addWhat === 'culture' ? (s.cultures ?? []).map((q) => ({ value: q.id, label: q.name }))
+        : addWhat === 'faith' ? (s.faiths ?? []).map((q) => ({ value: q.id, label: q.name }))
+        : [...new Set((s.languages ?? []).map((q) => q.name))].map((n) => ({ value: n, label: n }));
+      const word = addWhat === 'culture' ? 'culture' : addWhat === 'faith' ? 'faith' : 'tongue';
+      return h('div', {},
+        opts.length
+          ? h('div', { class: 'field' }, h('label', {}, word.charAt(0).toUpperCase() + word.slice(1)), h('select', { onchange: (ev: Event) => { addValue = (ev.target as HTMLSelectElement).value; } }, h('option', { value: '' }, `Choose a ${word}…`), ...opts.sort((a, b) => a.label.localeCompare(b.label)).map((o) => h('option', { value: o.value, selected: o.value === addValue }, o.label))))
+          : h('p', { class: 'muted small' }, `No ${word === 'faith' ? 'faiths' : `${word}s`} yet: they come with the peoples (or make them in the Library).`),
+        choice<string>('How much', [{ value: '1', label: 'All' }, { value: '0.5', label: 'Half' }, { value: '0.2', label: 'A fifth' }], String(addShare), (v) => { addShare = Number(v); }),
+        h('p', { class: 'muted small' }, `Click a province, or drag across several, to make that share of its wild folk (every race) ${addWhat === 'culture' ? 'of this culture, speaking its tongue' : addWhat === 'faith' ? 'of this faith' : 'speak this tongue'}. Settlements keep their own people. From then on it moves with the people and the pull of the towns as any other; lock a province to keep it as you set it.`),
+      );
+    };
     /** The map tools: select and move, or add (while running, people in provinces only). */
     const onMap = (running: boolean): (HTMLElement | null)[] => {
-      if (running && addWhat !== 'lock' && addWhat !== 'cap') addWhat = 'people';
+      if (running && addWhat !== 'lock' && addWhat !== 'cap' && !makeUp()) addWhat = 'people';
       return [
         h('h3', {}, 'On the map'),
         choice<'select' | 'add'>('Map tool', [{ value: 'select', label: 'Select & move' }, { value: 'add', label: running ? 'Add people' : 'Add' }], mode, (v) => { mode = v; render(); }),
         mode === 'add'
           ? h('div', { class: 'group' },
-              choice<'tribe' | 'dawn' | 'people' | 'lock' | 'cap'>('What', [...(running ? [] : [{ value: 'tribe' as const, label: 'A tribe' }, { value: 'dawn' as const, label: 'The dawn city' }]), { value: 'people', label: 'People in provinces' }, { value: 'lock', label: 'Lock provinces' }, { value: 'cap', label: 'Province capacity' }], addWhat, (v) => { addWhat = v; render(); }),
+              choice<'tribe' | 'dawn' | 'people' | 'lock' | 'cap' | 'culture' | 'faith' | 'language'>('What', [...(running ? [] : [{ value: 'tribe' as const, label: 'A tribe' }, { value: 'dawn' as const, label: 'The dawn city' }]), { value: 'people', label: 'People in provinces' }, { value: 'lock', label: 'Lock provinces' }, { value: 'cap', label: 'Province capacity' }, { value: 'culture', label: 'Culture' }, { value: 'faith', label: 'Faith' }, { value: 'language', label: 'Tongue' }], addWhat, (v) => { addWhat = v; addValue = ''; render(); }),
+              makeUp() ? makeUpTool() : null,
               addWhat === 'lock' ? h('p', { class: 'muted small' }, 'Click a province, or drag across several, to lock them: their people stay exactly as they are (no growth, no dying back, none moving in or out). Begin on a locked province to unlock.') : null,
               addWhat === 'cap'
                 ? h('div', {},
                     numberField({ label: 'Capacity (people)', value: addCap, min: 0, max: 10000000, step: 100, change: (v) => { addCap = Math.max(0, Math.round(v)); } }),
                     h('p', { class: 'muted small' }, 'Click a province, or drag across several, to set how many people its land feeds, all races together: its people grow or dwindle toward it. 0 clears it (back to what its land feeds).'))
                 : null,
-              addWhat === 'lock' || addWhat === 'cap' ? null : h('div', { class: 'field' }, h('label', {}, 'Race'), h('select', { onchange: (e: Event) => { addRace = (e.target as HTMLSelectElement).value; } }, ...ok.map((o) => h('option', { value: o.race.id, selected: o.race.id === addRace }, raceName(o.race.id))))),
+              addWhat === 'lock' || addWhat === 'cap' || makeUp() ? null : h('div', { class: 'field' }, h('label', {}, 'Race'), h('select', { onchange: (e: Event) => { addRace = (e.target as HTMLSelectElement).value; } }, ...ok.map((o) => h('option', { value: o.race.id, selected: o.race.id === addRace }, raceName(o.race.id))))),
               addWhat === 'tribe'
                 ? choice<'new' | 'selected'>('Clan', [{ value: 'new', label: 'A new clan' }, { value: 'selected', label: 'The selected tribe’s clan', disabled: selected === null }], addClan, (v) => { addClan = v; })
                 : null,

@@ -5,7 +5,7 @@ import { activeTraitIds, pctFactor, statsWithTraits, traitEffectOf } from './tra
 import { raceMissing, SIZE_FOOD, type Library, type Profile, type Race, type Species } from '../core/library';
 import { hordesDay, monstersMonth } from './monsters';
 import { holdLayersYear } from './layerprovs';
-import { canLiveTogether, densityMonth, densityOf, seedDensity, type DensityRace } from './density';
+import { canLiveTogether, densityMonth, densityOf, seedDensity, yearFlows, type DensityRace } from './density';
 import { digYear, driftYear, layerFood, layerRoom, layerSpot, layerWays, LAYER_NAMES, type LayerContext, type LayerLand, type LayerWays } from './layers';
 import { riftPull, riftsYear, riftSpringNear } from './rifts';
 import { manaYear } from './mana';
@@ -43,7 +43,7 @@ import { arableAt, fertilityAt } from './food';
 import { CITY, MARKET, TIERS, tierOf, tiersYear, TOWN_FIELDS_KM } from './tiers';
 import { catchmentYear, deliverMonth, drawsFood, farmShareOf, RENT, TO_TOWN } from './catchment';
 import { CULTURE_TICK, cultureTick } from './culturetick';
-import { classShares, classYear, countryOf, fromCountry, joinPops, mainOf, movePeople, popsOf, startPops, takePops, toCountry, tongueOf, countryYear } from './pops';
+import { classShares, classYear, countryFaithYear, countryOf, fromCountry, joinPops, mainOf, movePeople, popsOf, startPops, takePops, toCountry, tongueOf, countryYear } from './pops';
 import { DAYS_PER_MONTH, DAYS_PER_YEAR, northernSummer, type Clan, type Point, type LiveCulture, type Settlement, type SetupRow, type SimEvent, type SimState, type Sortie, type Tribe } from './state';
 
 /**
@@ -1946,11 +1946,15 @@ function popsYear(sim: SimState, env: Env, lib: Library, info: Info): void {
       room -= n;
     }
   }
+  // Who the wild folk are moves with them (the year's flows between provinces; stage 7).
   countryYear(sim, env, (race, x, y) => {
     let kin: Settlement | null = null;
     for (const s of sim.settlements) if (!s.ruined && s.race === race && !s.layer && (!kin || dist(env, s.x, s.y, x, y) < dist(env, kin.x, kin.y, x, y))) kin = s;
     return kin;
-  });
+  }, yearFlows.get(sim));
+  yearFlows.delete(sim);
+  // The towns' faiths reach the country round them.
+  countryFaithYear(sim, env, (st) => provAt(env, st.x, st.y));
   pioneersYear(sim, env, lib, info);
   landLawsYear(sim, env, lib);
   // Groups living apart in other country grow into its sub-races (subraces.ts).

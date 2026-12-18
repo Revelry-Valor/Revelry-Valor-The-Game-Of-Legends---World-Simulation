@@ -125,7 +125,7 @@ export function languagesTick(c: LanguageContext): void {
     for (const st of sim.settlements) if (!st.ruined && !st.layer && c.provAt(st.x, st.y) === p) st.pops = f(st.pops);
     for (const t of sim.tribes) if (c.provAt(t.x, t.y) === p) t.pops = f(t.pops);
     const k = String(P.ids[p]);
-    if (sim.country?.[k]) sim.country[k] = f(sim.country[k]) ?? sim.country[k];
+    if (sim.country?.[k] && !sim.provLock?.[k]) sim.country[k] = f(sim.country[k]) ?? sim.country[k];
   };
 
   // ---- New peoples: a subculture or blend still speaking another's tongue gets its own.

@@ -1634,7 +1634,7 @@ Steps:
 4. Resources by county, and the town budget cut back.
 5. Roads within and between counties.
 6. Lords, seats and rolled measures.
-7. Culture, faith and language by province, like races.
+7. Culture, faith and language by province, like races (built).
 
 **Built: step 1, counties made and shown** (`core/counties.ts`; `ui/provinces.ts`).
 
@@ -1690,7 +1690,7 @@ Work order:
 4. Sieges, roads and technology moved onto the ledger (built).
 5. Cards and the log at lore level (built).
 6. Roads within and between counties (built).
-7. Culture, faith and language by province, like races.
+7. Culture, faith and language by province, like races (built).
 
 **Built: stage 1, the county ledger** (`sim/ledger.ts`; `sim/economy.ts` `scanRates`, `needsRescan`, `ledgerMonth`; `sim/sim.ts`; saved as `ledger`). With counties, settlements no longer reckon their jobs every month.
 
@@ -1751,6 +1751,16 @@ On the stand-in world over 220 years, against the same world before this stage: 
 - **Without counties** the old walking links hold.
 
 On the stand-in world over 220 years, against the same world before this stage: 3,234 points of trail (2,474), and 142 points of paved road made by counties (none before: that world never learned the wheel, but learned roads late). There were 458 settlements (410), 641,000 in the countryside (462,000) and 507,000 in the settlements (313,000), with 68 great cities and the first 4 larger still. Everyone was fed at about 0.99, with no ruins, at the same speed. The busier county paths wear more trails, which makes travel and settling easier along them, and the world grows larger for it.
+
+**Built: stage 7, culture, faith and tongue by province, like races** (`sim/pops.ts` `countryYear`, `countryFaithYear`, `paintCountry`; `sim/density.ts` `yearFlows`; `sim/culturetick.ts`, `sim/drift.ts`, `sim/languages.ts`; `ui/peoples.ts`). Much of this was already in place: each province's wild folk are kept as pops (race, culture, tongue, faith). Towns' cultures pull the country round them (the culture tick). Regions drift, split into subcultures and blend (drift.ts), and dialects form in far country (languages.ts). What this stage adds:
+
+- **Who they are moves with the people.** With provinces, the families who move between provinces each year are counted (by race, from and to). A province's wild folk are then those who were there, plus those who came, each bringing their own province's make-up. So a culture's front moves with its migrants, and a cut-off people keeps its ways. Without provinces, the make-up still mixes a twentieth a year with the neighbours'.
+- **Faith from the towns.** Each year a province's wild folk are drawn toward the faiths of its towns, up to a twentieth a year: priests, markets and festivals reach the country round them. The pull is in proportion to how many the towns hold against the wild folk.
+- **Locked provinces keep who they are.** A province locked with the Lock brush keeps its make-up as well as its numbers: no newcomers' ways, no pull of towns, culture or faith, no drift or split, no new dialect.
+- **The author's brush.** The Add tool has Culture, Faith and Tongue. Choose one (from the living cultures, faiths and tongues) and how much: all, half, or a fifth. Then click or drag across provinces to make that share of their wild folk (every race) of it. A culture brings its own tongue. Settlements keep their own people. From then on it moves like any other; lock a province to keep it as set.
+- **The readout.** The cursor readout gives a province's wild folk: their main cultures, faiths and tongues by share.
+
+On the stand-in world over 220 years, on two seeds, against the same world before this stage: much the same number of cultures (63 and 48 against 58 and 39) and of mixed provinces (63 and 52 against 56 and 53), and fewer dialects on the first (119 tongues against 170). That world has only two faiths, so their spread shows little. On the second seed, 407 settlements (425) and 217,000 in them (235,000), with everyone fed. On the first seed one realm's villages, bled small, dwindled back into farm villages together, and the run ended at 362 settlements against 458, a different history rather than a lasting lean. The two seeds of the same code also differ more than any of the last stages did (507,000 in settlements against 235,000), so a single run's growth says little.
 
 ### 8.2 Species, races and the creator
 - **Species** set the biological base: the environments they live best in, and fixed traits.
