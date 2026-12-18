@@ -1,8 +1,7 @@
 import { countiesOf, countyAt } from '../core/counties';
 import type { Climate } from '../core/climate';
-import { fineIndex } from '../core/finegeo';
 import { REGION_KINDS } from '../core/geography';
-import { generateProvinces, sizesOf, type ProvinceSizes, PROVINCE_DEFAULTS, PROVINCE_SIZE_MI, smallestProvinceMi, type ProvinceMap, type SavedProvinces } from '../core/provinces';
+import { generateProvinces, provinceIndexAt, sizesOf, type ProvinceSizes, PROVINCE_DEFAULTS, PROVINCE_SIZE_MI, smallestProvinceMi, type ProvinceMap, type SavedProvinces } from '../core/provinces';
 import type { World } from '../core/world';
 import ProvinceWorker from '../render/provinceworker?worker&inline';
 import { choice, h, numberField } from './dom';
@@ -329,8 +328,8 @@ export function createProvinces(d: ProvincesDeps): Provinces {
   };
   const pickAt = (x: number, y: number): number | null => {
     if (!map) return null;
-    const k = fineIndex(map.grid, map.wrapKm, x, y);
-    return k >= 0 && map.label[k] >= 0 ? map.provinces[map.label[k]].id : null;
+    const l = provinceIndexAt(map, x, y);
+    return l >= 0 ? map.provinces[l].id : null;
   };
 
   // ---- The map layer ----
@@ -426,6 +425,12 @@ export function createProvinces(d: ProvincesDeps): Provinces {
           g.lineWidth = px * 1 * thin;
           g.stroke(landLines);
         }
+        // A big river's water lies over the land either side (whose border runs down its middle).
+        if (show === 'colour' && map) for (let i = 0; i < paths.length; i++) {
+          if (map.provinces[i]?.kind !== 'river' || boxes[i * 4 + 2] < vx0 || boxes[i * 4] > vx1 || boxes[i * 4 + 3] < vy0 || boxes[i * 4 + 1] > vy1) continue;
+          g.fillStyle = colours[i];
+          g.fill(paths[i]);
+        }
         if (coastLines && show === 'colour') {
           g.strokeStyle = 'rgba(16,14,12,0.9)';
           g.lineWidth = px * 1.4;
@@ -467,9 +472,9 @@ export function createProvinces(d: ProvincesDeps): Provinces {
     },
     describe(x, y) {
       if (!map) return null;
-      const k = fineIndex(map.grid, map.wrapKm, x, y);
-      if (k < 0 || map.label[k] < 0) return null;
-      const p = map.provinces[map.label[k]];
+      const l = provinceIndexAt(map, x, y);
+      if (l < 0) return null;
+      const p = map.provinces[l];
       const items: InfoItem[] = [];
       const kind = p.kind === 'wasteland' ? 'impassable' : p.kind;
       const extra = [p.coastal ? 'coastal' : '', p.river ? 'on a river' : ''].filter(Boolean).join(', ');

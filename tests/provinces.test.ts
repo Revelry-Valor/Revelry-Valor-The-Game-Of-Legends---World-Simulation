@@ -4,7 +4,8 @@ import { brushDefaults, type BrushId, type Stroke, type Surface } from '../src/c
 import { defaultSettings } from '../src/core/settings';
 import { KM_PER_DEGREE } from '../src/core/units';
 import { fineGeography, sampleGround } from '../src/core/finegeo';
-import { generateProvinces, type ProvinceCache, type ProvinceMap } from '../src/core/provinces';
+import { generateProvinces, provinceIndexAt, type ProvinceCache, type ProvinceMap } from '../src/core/provinces';
+import { riverNetwork } from '../src/core/water';
 import { createWorld } from '../src/core/world';
 import * as terrain from '../src/core/terrain';
 import { parseWorld } from '../src/core/storage';
@@ -341,5 +342,54 @@ describe('provinces', () => {
     // Only rivers at least so wide have provinces.
     const none = generateProvinces(surface, settings, cl, { sizeMi: SIZE_MI, seaFactor: 3, riverMinKm: 9 });
     expect(count(none, 'River')).toBe(0);
+  }, 60000);
+
+  it('makes a big river’s provinces its water only, the land meeting on its line', () => {
+    const rivers = pm.provinces.map((p, i) => [p, i] as const).filter(([p]) => p.kind === 'river');
+    // No point of the grid belongs to a river: the land beside it holds it all.
+    for (let k = 0; k < pm.label.length; k++) if (pm.label[k] >= 0) expect(pm.provinces[pm.label[k]].kind).not.toBe('river');
+    // Each river province is its water: an outline about as wide as the river (2 km here), not a strip of land.
+    for (const [p, i] of rivers) {
+      expect(pm.rings[i].length).toBe(1);
+      let len = 0;
+      const r = pm.rings[i][0];
+      for (let q = 2; q < r.length; q += 2) len += Math.hypot(r[q] - r[q - 2], r[q + 1] - r[q - 1]);
+      // Half the outline is about its length.
+      expect(p.area / (len / 2)).toBeLessThan(4);
+      // Found where it is, over the land.
+      expect(provinceIndexAt(pm, p.x, p.y)).toBe(i);
+    }
+    // The land either side meets on the river's own line.
+    const line = [...riverNetwork(surface).values()][0].stroke.pts;
+    const toLine = (x: number, y: number) => {
+      let best = Infinity;
+      for (let q = 0; q + 3 < line.length; q += 2) {
+        const [ax, ay, bx, by] = [line[q], line[q + 1], line[q + 2], line[q + 3]];
+        const L2 = (bx - ax) ** 2 + (by - ay) ** 2 || 1e-9;
+        const t = Math.max(0, Math.min(1, ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / L2));
+        best = Math.min(best, Math.hypot(x - ax - (bx - ax) * t, y - ay - (by - ay) * t));
+      }
+      return best;
+    };
+    const px = pm.grid.px;
+    let along = 0;
+    for (const b of pm.borders) {
+      if (b.a < 0 || b.b < 0 || pm.provinces[b.a].kind !== 'land' || pm.provinces[b.b].kind !== 'land') continue;
+      const d: number[] = [];
+      for (let q = 0; q < b.pts.length; q += 2) d.push(toLine(b.pts[q], b.pts[q + 1]));
+      if (d.filter((v) => v < px).length < d.length * 0.5) continue;
+      along++;
+      // Every point near the river lies on its line (the sampled line, to a few hundred metres).
+      for (let q = 1; q < d.length - 1; q++) if (d[q] < px) expect(d[q]).toBeLessThan(0.5);
+    }
+    expect(along).toBeGreaterThan(2);
+    // Neighbours: the land on both banks, the next stretch, and the sea at its mouth.
+    for (const [p] of rivers) expect(p.neighbours.filter((q) => pm.provinces[q].kind === 'land').length).toBeGreaterThanOrEqual(2);
+    expect(rivers.some(([p]) => p.neighbours.some((q) => pm.provinces[q].kind === 'river'))).toBe(true);
+    expect(rivers.some(([p]) => p.neighbours.some((q) => pm.provinces[q].kind === 'sea' || pm.provinces[q].kind === 'lake'))).toBe(true);
+    // Updated, each keeps its id.
+    const again = generateProvinces(surface, settings, cl, { sizeMi: SIZE_MI, seaFactor: 3, saved: pm.saved });
+    expect(again.provinces.filter((p) => p.kind === 'river').map((p) => p.id)).toEqual(rivers.map(([p]) => p.id));
+    expect(new Set(again.provinces.map((p) => p.id)).size).toBe(again.provinces.length);
   }, 60000);
 });

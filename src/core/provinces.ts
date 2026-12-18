@@ -1,10 +1,11 @@
 import type { Climate } from './climate';
 import { BAND, BANDS, BIG_RIVER_KM, fineGeography, fineGrid, fineIndex, keepWhole, neighbours4, sampleGround } from './finegeo';
+import { flowAt, pointAt, riverNetwork, widthForFlow } from './water';
 import { fbm } from './noise';
 import type { Surface } from './paint';
 import type { WorldSettings } from './settings';
 import { evaluate, type Grid } from './terrain';
-import { assembleRings, traceChains } from './trace';
+import { assembleRings, traceChains, type Chain } from './trace';
 import { kmToMiles, milesToKm } from './units';
 
 /**
@@ -46,6 +47,8 @@ export interface SavedProvinces {
   nextId: number;
   /** Changes painted by hand, in order (applied after the provinces grow). */
   edits?: ProvinceEdit[];
+  /** River provinces' ids, by stretch of river ("river stroke id:stretch:piece"), so each keeps its id. */
+  riverIds?: Record<string, number>;
 }
 
 /** A stroke of the province paint tool: the ground under it (within `r` km of its line) goes to province `id`. */
@@ -71,6 +74,47 @@ interface Stage {
   seedId: number[];
   nextId: number;
   label: Int32Array;
+  /** The big rivers' courses over land (their water only), for the river provinces. */
+  courses: RiverCourse[];
+}
+
+/** A stretch of a big river over land: its line (km) and its width at each point (km). */
+export interface RiverCourse {
+  key: string;
+  pts: number[];
+  widths: number[];
+}
+
+/**
+ * The big rivers' courses over land (at least `bigKm` wide, not in a lake or the sea): the water
+ * itself, as stretches along each river's line, sampled every half a fine step.
+ */
+function bigRiverCourses(surface: Surface, g: ReturnType<typeof sampleGround>, grid: Grid, bigKm: number): RiverCourse[] {
+  const out: RiverCourse[] = [];
+  const step = grid.px * 0.5;
+  for (const r of riverNetwork(surface).values()) {
+    let run: { pts: number[]; widths: number[] } | null = null;
+    let part = 0;
+    const end = () => {
+      if (run && run.pts.length >= 4) out.push({ key: `${r.stroke.id}:${part++}`, ...run });
+      run = null;
+    };
+    for (let t = 0; t <= r.total + 1e-6; t += step) {
+      const tt = Math.min(t, r.total);
+      const width = widthForFlow(flowAt(r, tt));
+      const [x, y] = pointAt(r, tt);
+      const k = fineIndex(grid, g.wrapKm, x, y);
+      if (width < bigKm || k < 0 || !g.land[k] || g.lake[k]) {
+        end();
+        continue;
+      }
+      run ??= { pts: [], widths: [] };
+      run.pts.push(Math.round(x * 100) / 100, Math.round(y * 100) / 100);
+      run.widths.push(width);
+    }
+    end();
+  }
+  return out;
 }
 
 export type ProvinceKind = 'land' | 'sea' | 'lake' | 'river' | 'wasteland';
@@ -179,7 +223,7 @@ export function generateProvinces(surface: Surface, s: WorldSettings, cl: Climat
   const fresh = !opts.saved || opts.saved.sizeMi !== sizeMi || opts.saved.seaFactor !== seaFactor || !sameSizes(sizesOf(opts.saved.sizeMi, opts.saved), sz);
   const keyBase = `${s.seed}|${s.widthKm}|${s.heightKm}|${s.edges}|${surface.nextId}|${surface.strokes.length}|${sizeMi}|${seaFactor}|${JSON.stringify(sz)}|`;
   const stage = !fresh && cache?.stage && cache.key === keyBase + seedSig(opts.saved!) ? cache.stage : growStage(surface, s, cl, sizeMi, seaFactor, sz, fresh, opts.saved ?? null);
-  const map = finish(stage, cl, sizeMi, seaFactor, opts.saved?.edits ?? [], coastRefiner(surface, s, stage.grid));
+  const map = finish(stage, cl, sizeMi, seaFactor, opts.saved?.edits ?? [], coastRefiner(surface, s, stage.grid), milesToKm(sz.riverMi), opts.saved?.riverIds ?? {});
   Object.assign(map.saved, sz);
   if (cache) {
     cache.key = keyBase + seedSig(map.saved);
@@ -206,9 +250,15 @@ function growStage(surface: Surface, s: WorldSettings, cl: Climate, sizeMi: numb
   const buf: number[] = [];
 
   // ---- Zones: what no province crosses ----
-  // Keys: land by region and band group, lakes, rivers, and each water; cliffs are walls (−1).
+  // Keys: land by region and band group, lakes, and each water; cliffs and big rivers are walls (−1).
+  // A big river is no ground of its own: it parts the land, and its water is its own province (laid
+  // over the land from the river's course, in finish).
   const key = new Int32Array(n);
-  const medium = (k: number) => (!g.land[k] ? SEA : g.lake[k] ? LAKE : g.river[k] === 2 ? RIVER : LAND);
+  const bigRiver = (k: number) => g.river[k] === 2;
+  const medium = (k: number) => (!g.land[k] ? SEA : g.lake[k] ? LAKE : LAND);
+  // Cuts growth never crosses: cliffs, and big rivers.
+  const cut = new Uint8Array(n);
+  for (let k = 0; k < n; k++) if (g.cliff[k] || (bigRiver(k) && g.land[k] && !g.lake[k])) cut[k] = 1;
   // Each point's group; the heart of a wide range of peaks (far from lower ground) is wasteland.
   const grp = new Uint8Array(n);
   {
@@ -238,10 +288,8 @@ function growStage(surface: Surface, s: WorldSettings, cl: Climate, sizeMi: numb
     const m = medium(k);
     if (m === SEA) key[k] = -100 - (fg.water[k] + 1);
     else if (m === LAKE) key[k] = -10;
-    // Rivers wide enough have provinces of their own (and part the land either side).
-    else if (m === RIVER) key[k] = -20;
-    // Cliffs are cuts: provinces form round them.
-    else if (g.cliff[k]) key[k] = -1;
+    // Cliffs and big rivers are cuts: provinces form either side of them.
+    else if (cut[k]) key[k] = -1;
     // Lowland by natural region; a mountain range or plateau is one zone however many regions it spans.
     else key[k] = (grp[k] === 0 ? fg.region[k] + 1 : 0) * 8 + grp[k];
   }
@@ -357,8 +405,10 @@ function growStage(surface: Surface, s: WorldSettings, cl: Climate, sizeMi: numb
     const sv = opts.saved;
     for (let q = 0; q < sv.ids.length; q++) {
       let k = fineIndex(grid, g.wrapKm, sv.seeds[2 * q], sv.seeds[2 * q + 1]);
+      // A seed on a big river was a river province's (rivers are laid from their courses now): let go.
+      if (k >= 0 && bigRiver(k) && g.land[k]) continue;
       // A seed a cliff was painted over since: onto the ground beside it.
-      if (k >= 0 && g.cliff[k]) k = nb(k, buf).find((m) => !g.cliff[m] && zone[m] === zone[k]) ?? -1;
+      if (k >= 0 && cut[k]) k = nb(k, buf).find((m) => !cut[m] && zone[m] === zone[k]) ?? -1;
       if (k < 0 || taken.has(k)) continue;
       taken.add(k);
       zoneSeeds[zone[k]].push(seedPix.length);
@@ -386,8 +436,8 @@ function growStage(surface: Surface, s: WorldSettings, cl: Climate, sizeMi: numb
     const cells = new Map<number, { count: number; best: number; bd: number }>();
     for (let q = zoneStart[z]; q < zoneStart[z + 1]; q++) {
       const k = zonePix[q];
-      // Never on a cliff (a province grown from one would run along it).
-      if (g.cliff[k]) continue;
+      // Never on a cliff or a big river (a province grown from one would run along it).
+      if (cut[k]) continue;
       const i = k % w;
       const j = (k / w) | 0;
       const ci = Math.floor((i + offX) / sp);
@@ -426,7 +476,7 @@ function growStage(surface: Surface, s: WorldSettings, cl: Climate, sizeMi: numb
   // ---- Growth ----
   const noise = new Uint8Array(n);
   for (let k = 0; k < n; k++) noise[k] = Math.round(127.5 + 127.5 * Math.max(-1, Math.min(1, 1.8 * fbm(xOf(k), yOf(k), sizeKm * 0.4, px, s.seed + 611, 4))));
-  let label = grow(seedPix, zone, noise, g.height, g.cliff, w, h, wrap, px);
+  let label = grow(seedPix, zone, noise, g.height, cut, w, h, wrap, px);
   if (fresh) {
     // Even them out: each seed moves to its province's middle, and they grow again.
     for (let round = 0; round < 1; round++) {
@@ -447,10 +497,10 @@ function growStage(surface: Surface, s: WorldSettings, cl: Climate, sizeMi: numb
         const l = label[k];
         if (l < 0 || !cnt[l]) continue;
         const d = sq(dxWrap(xOf(k) - xOf(seedPix[l])) - sx[l] / cnt[l]) + sq(yOf(k) - sy[l] / cnt[l]);
-        if (d < bd[l] && !g.cliff[k]) [bd[l], best[l]] = [d, k];
+        if (d < bd[l] && !cut[k]) [bd[l], best[l]] = [d, k];
       }
       for (let l = 0; l < S; l++) seedPix[l] = best[l];
-      label = grow(seedPix, zone, noise, g.height, g.cliff, w, h, wrap, px);
+      label = grow(seedPix, zone, noise, g.height, cut, w, h, wrap, px);
     }
   }
   // Each province in one piece (growing across corners can leave a corner cut off).
@@ -469,11 +519,11 @@ function growStage(surface: Surface, s: WorldSettings, cl: Climate, sizeMi: numb
     }
   }
   wholeProvinces(label, zone, w, h, wrap);
-  return { grid, g, fg, zone, zm, zg, seedPix, seedId, nextId, label };
+  return { grid, g, fg, zone, zm, zg, seedPix, seedId, nextId, label, courses: bigRiverCourses(surface, g, grid, sz.riverMinKm) };
 }
 
 /** Hand edits, then each province's record, borders and outline. */
-function finish(st: Stage, cl: Climate, sizeMi: number, seaFactor: number, edits: ProvinceEdit[], refiner?: CoastRefiner): ProvinceMap {
+function finish(st: Stage, cl: Climate, sizeMi: number, seaFactor: number, edits: ProvinceEdit[], refiner?: CoastRefiner, riverKm = milesToKm(sizeMi), oldRiverIds: Record<string, number> = {}): ProvinceMap {
   const { grid, g, fg, zone, zm, zg, seedPix, seedId, nextId } = st;
   const label = st.label.slice();
   const { w, h, px, x0, y0 } = grid;
@@ -603,6 +653,7 @@ function finish(st: Stage, cl: Climate, sizeMi: number, seaFactor: number, edits
       if (m) [c.pts[e], c.pts[e + 1]] = m;
     }
   }
+  onRivers(chains, st.courses, provinces, grid, wrap);
   const ringMap = assembleRings(chains, w, wrap, held);
   const borders = chains.map((c) => ({ pts: toKm(c.pts), a: c.left, b: c.right }));
   const rings = provinces.map((_, l) => (ringMap.get(l) ?? []).map(toKm));
@@ -625,14 +676,130 @@ function finish(st: Stage, cl: Climate, sizeMi: number, seaFactor: number, edits
     rings.push(...keptRings);
   }
 
+  // ---- River provinces: the big rivers' water, laid over the land from their courses ----
+  const riverIds: Record<string, number> = {};
+  let idNext = nextId;
+  {
+    const isLand = (l: number) => l >= 0 && (provinces[l].kind === 'land' || provinces[l].kind === 'wasteland');
+    const link = (a: number, b: number) => {
+      if (a < 0 || b < 0 || a === b) return;
+      if (!provinces[a].neighbours.includes(b)) provinces[a].neighbours.push(b);
+      if (!provinces[b].neighbours.includes(a)) provinces[b].neighbours.push(a);
+    };
+    const labelAt = (x: number, y: number) => {
+      const k = fineIndex(grid, g.wrapKm, x, y);
+      return k >= 0 ? label[k] : -1;
+    };
+    // Which piece each course point is in (for confluences), and each course's first and last piece.
+    const pieceOf: Int32Array[] = [];
+    for (const c of st.courses) {
+      const m = c.pts.length / 2;
+      const cum = [0];
+      for (let i = 1; i < m; i++) cum.push(cum[i - 1] + Math.hypot(dxWrap(c.pts[2 * i] - c.pts[2 * i - 2]), c.pts[2 * i + 1] - c.pts[2 * i - 1]));
+      const L = cum[m - 1];
+      const parts = Math.max(1, Math.round(L / riverKm));
+      const of = new Int32Array(m).fill(-1);
+      let prev = -1;
+      for (let j = 0; j < parts; j++) {
+        const a = (L * j) / parts;
+        const b = (L * (j + 1)) / parts;
+        let i0 = 0;
+        while (i0 < m - 1 && cum[i0 + 1] <= a) i0++;
+        let i1 = i0 + 1;
+        while (i1 < m - 1 && cum[i1] < b - 1e-9) i1++;
+        for (let i = i0; i <= i1; i++) if (of[i] < 0 || i > i0) of[i] = provinces.length;
+        const pts = c.pts.slice(2 * i0, 2 * i1 + 2);
+        const widths = c.widths.slice(i0, i1 + 1);
+        // Its water: the line offset by half its width either side.
+        const left: number[] = [];
+        const right: number[] = [];
+        const sides: number[][] = [[], []];
+        for (let i = 0; i < widths.length; i++) {
+          const pa = Math.max(0, i - 1);
+          const pb = Math.min(widths.length - 1, i + 1);
+          const tx = dxWrap(pts[2 * pb] - pts[2 * pa]);
+          const ty = pts[2 * pb + 1] - pts[2 * pa + 1];
+          const tl = Math.hypot(tx, ty) || 1;
+          const nx = -ty / tl;
+          const ny = tx / tl;
+          const hw = Math.max(0.15, widths[i] / 2);
+          const x = pts[2 * i];
+          const y = pts[2 * i + 1];
+          left.push(x + nx * hw, y + ny * hw);
+          right.push(x - nx * hw, y - ny * hw);
+          // The land either side.
+          const reach = hw + px * 0.75;
+          sides[0].push(labelAt(x + nx * reach, y + ny * reach));
+          sides[1].push(labelAt(x - nx * reach, y - ny * reach));
+        }
+        const ring: number[] = [...left];
+        for (let i = right.length - 2; i >= 0; i -= 2) ring.push(right[i], right[i + 1]);
+        const key = `${c.key}:${j}`;
+        const id = oldRiverIds[key] ?? idNext++;
+        idNext = Math.max(idNext, id + 1);
+        riverIds[key] = id;
+        let len = 0;
+        let wsum = 0;
+        for (let i = 1; i < widths.length; i++) {
+          const d = Math.hypot(dxWrap(pts[2 * i] - pts[2 * i - 2]), pts[2 * i + 1] - pts[2 * i - 1]);
+          len += d;
+          wsum += d * (widths[i] + widths[i - 1]) / 2;
+        }
+        const mid = 2 * Math.floor(widths.length / 2);
+        const index = provinces.length;
+        provinces.push({ id, kind: 'river', x: pts[mid], y: pts[mid + 1], area: Math.max(wsum, 0.01), terrain: 'River', band: 0, region: -1, water: -1, coastal: false, river: true, neighbours: [] });
+        rings.push([ring.map((v) => Math.round(v * 100) / 100)]);
+        for (const side of sides) for (const l of side) if (isLand(l)) link(index, l);
+        // Its banks, drawn as the water's edge against the land beside them.
+        const most = (side: number[]) => {
+          const count = new Map<number, number>();
+          for (const l of side) if (isLand(l)) count.set(l, (count.get(l) ?? 0) + 1);
+          let best = -1;
+          let bc = 0;
+          for (const [l, n] of count) if (n > bc) [best, bc] = [l, n];
+          return best;
+        };
+        borders.push({ pts: left.map((v) => Math.round(v * 100) / 100), a: index, b: most(sides[0]) }, { pts: right.map((v) => Math.round(v * 100) / 100), a: index, b: most(sides[1]) });
+        link(index, prev);
+        prev = index;
+        void len;
+      }
+      pieceOf.push(of);
+    }
+    // Where a river meets the sea, a lake or another river.
+    st.courses.forEach((c, ci) => {
+      const m = c.pts.length / 2;
+      for (const [i, j] of [[m - 1, m - 2], [0, 1]]) {
+        const x = c.pts[2 * i];
+        const y = c.pts[2 * i + 1];
+        const dx = dxWrap(x - c.pts[2 * j]);
+        const dy = y - c.pts[2 * j + 1];
+        const dl = Math.hypot(dx, dy) || 1;
+        const piece = pieceOf[ci][i];
+        // On into the water beyond its end.
+        const beyond = labelAt(x + (dx / dl) * px, y + (dy / dl) * px);
+        if (beyond >= 0 && (provinces[beyond].kind === 'sea' || provinces[beyond].kind === 'lake')) link(piece, beyond);
+        // Into another river.
+        st.courses.forEach((o, oi) => {
+          if (oi === ci) return;
+          for (let q = 0; q < o.pts.length; q += 2) if (Math.hypot(dxWrap(o.pts[q] - x), o.pts[q + 1] - y) <= px * 1.5) {
+            link(piece, pieceOf[oi][q / 2]);
+            return;
+          }
+        });
+      }
+    });
+  }
+
   const saved: SavedProvinces = {
     v: 1,
     sizeMi,
     seaFactor,
     seeds: seedPix.flatMap((k) => [Math.round(xOf(k) * 100) / 100, Math.round(yOf(k) * 100) / 100]),
     ids: seedId.slice(),
-    nextId,
+    nextId: idNext,
     ...(edits.length ? { edits } : {}),
+    ...(Object.keys(riverIds).length ? { riverIds } : {}),
   };
   return { grid, wrapKm: g.wrapKm, label, provinces, borders, rings, saved };
 }
@@ -904,7 +1071,7 @@ function applyEdits(label: Int32Array, edits: ProvinceEdit[], seedId: number[], 
   const wrap = g.wrapKm > 0;
   const index = new Map(seedId.map((id, l) => [id, l]));
   // Water (the sea and rivers with provinces) is painted only into water, land only into land.
-  const wet = (k: number) => !g.land[k] || g.river[k] === 2;
+  const wet = (k: number) => !g.land[k];
   for (const e of edits) {
     const l = index.get(e.id);
     if (l === undefined || e.r <= 0 || e.pts.length < 2) continue;
@@ -1073,4 +1240,113 @@ function coastRefiner(surface: Surface, s: WorldSettings, grid: Grid): CoastRefi
     return out;
   };
   return { chain, point };
+}
+
+/**
+ * Borders on the big rivers: a border between two land provinces that runs along a big river is
+ * laid on the river's own line (its points within a fine step of it moved onto it), so the land
+ * meets cleanly in the middle of the water. The ends it shares with other borders move with it.
+ */
+function onRivers(chains: Chain[], courses: RiverCourse[], provinces: Province[], grid: Grid, wrap: boolean): void {
+  if (!courses.length) return;
+  const { w, px, x0, y0 } = grid;
+  const gx = (x: number) => (x - x0) / px + 0.5;
+  const gy = (y: number) => (y - y0) / px + 0.5;
+  const wi = (i: number) => (wrap ? ((i % w) + w) % w : i);
+  const segs: number[] = [];
+  const cells = new Map<number, number[]>();
+  const cellKey = (i: number, j: number) => j * (w + 4) + wi(i) + 2;
+  for (const c of courses) for (let i = 0; i + 3 < c.pts.length; i += 2) {
+    const ax = gx(c.pts[i]);
+    const ay = gy(c.pts[i + 1]);
+    let bx = gx(c.pts[i + 2]);
+    const by = gy(c.pts[i + 3]);
+    if (wrap && Math.abs(bx - ax) > w / 2) bx -= Math.sign(bx - ax) * w;
+    const id = segs.length / 4;
+    segs.push(ax, ay, bx, by);
+    for (let ci = Math.floor(Math.min(ax, bx)) - 1; ci <= Math.floor(Math.max(ax, bx)) + 1; ci++)
+      for (let cj = Math.floor(Math.min(ay, by)) - 1; cj <= Math.floor(Math.max(ay, by)) + 1; cj++) {
+        const k = cellKey(ci, cj);
+        const l = cells.get(k);
+        if (l) l.push(id);
+        else cells.set(k, [id]);
+      }
+  }
+  /** The nearest point on a river's line within a fine step, or null. */
+  const snap = (X: number, Y: number): [number, number] | null => {
+    let best: [number, number] | null = null;
+    let bd = 1;
+    for (const s of cells.get(cellKey(Math.floor(X), Math.floor(Y))) ?? []) {
+      const ax = segs[4 * s];
+      const ay = segs[4 * s + 1];
+      const bx = segs[4 * s + 2];
+      const by = segs[4 * s + 3];
+      // Into the segment's frame across the seam.
+      const sx = wrap ? X + Math.round((ax - X) / w) * w : X;
+      const dx = bx - ax;
+      const dy = by - ay;
+      const L2 = dx * dx + dy * dy || 1e-9;
+      const t = Math.max(0, Math.min(1, ((sx - ax) * dx + (Y - ay) * dy) / L2));
+      const qx = ax + dx * t;
+      const qy = ay + dy * t;
+      const d = Math.hypot(sx - qx, Y - qy);
+      if (d < bd) [bd, best] = [d, [qx - (sx - X), qy]];
+    }
+    return best;
+  };
+  const land = (l: number) => l >= 0 && (provinces[l].kind === 'land' || provinces[l].kind === 'wasteland');
+  const endKey = (x: number, y: number) => `${x.toFixed(4)},${y.toFixed(4)}`;
+  const moved = new Map<string, [number, number]>();
+  // Ends on the coast or a lake shore stay where they are (laid on the painted coastline).
+  const shore = new Set<string>();
+  for (const c of chains) if (!land(c.left) || !land(c.right)) for (const e of [0, c.pts.length - 2]) shore.add(endKey(c.pts[e], c.pts[e + 1]));
+  for (const c of chains) {
+    if (!land(c.left) || !land(c.right)) continue;
+    const n = c.pts.length / 2;
+    const to: ([number, number] | null)[] = [];
+    let on = 0;
+    for (let i = 0; i < n; i++) {
+      const q = snap(c.pts[2 * i], c.pts[2 * i + 1]);
+      to.push(q);
+      if (q) on++;
+    }
+    // Only a border that runs along the river (not one that merely crosses it).
+    if (on < 2 || on < n * 0.5) continue;
+    for (const e of [0, n - 1]) {
+      if (!to[e]) continue;
+      if (shore.has(endKey(c.pts[2 * e], c.pts[2 * e + 1]))) to[e] = null;
+      else moved.set(endKey(c.pts[2 * e], c.pts[2 * e + 1]), to[e]!);
+    }
+    for (let i = 0; i < n; i++) if (to[i]) [c.pts[2 * i], c.pts[2 * i + 1]] = to[i]!;
+  }
+  // The ends they share with other borders.
+  if (moved.size) for (const c of chains) {
+    const n = c.pts.length / 2;
+    for (const e of [0, n - 1]) {
+      const m = moved.get(endKey(c.pts[2 * e], c.pts[2 * e + 1]));
+      if (m) [c.pts[2 * e], c.pts[2 * e + 1]] = m;
+    }
+  }
+}
+
+/** The province at a point (its index, −1 none): a river's water first (it lies over the land), else the grid's. */
+export function provinceIndexAt(pm: ProvinceMap, x: number, y: number): number {
+  for (let l = 0; l < pm.provinces.length; l++) {
+    if (pm.provinces[l].kind !== 'river') continue;
+    for (const r of pm.rings[l] ?? []) if (inRing(r, x, y)) return l;
+  }
+  const k = fineIndex(pm.grid, pm.wrapKm, x, y);
+  return k >= 0 ? pm.label[k] : -1;
+}
+/** Is a point inside a closed ring (even–odd)? */
+function inRing(r: number[], x: number, y: number): boolean {
+  let inside = false;
+  for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) {
+    const xi = r[i];
+    const yi = r[i + 1];
+    const xj = r[j];
+    const yj = r[j + 1];
+    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
 }

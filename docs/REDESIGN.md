@@ -1762,6 +1762,27 @@ On the stand-in world over 220 years, against the same world before this stage: 
 
 On the stand-in world over 220 years, on two seeds, against the same world before this stage: much the same number of cultures (63 and 48 against 58 and 39) and of mixed provinces (63 and 52 against 56 and 53), and fewer dialects on the first (119 tongues against 170). That world has only two faiths, so their spread shows little. On the second seed, 407 settlements (425) and 217,000 in them (235,000), with everyone fed. On the first seed one realm's villages, bled small, dwindled back into farm villages together, and the run ended at 362 settlements against 458, a different history rather than a lasting lean. The two seeds of the same code also differ more than any of the last stages did (507,000 in settlements against 235,000), so a single run's growth says little.
 
+### Rivers, counties, spots, paths and traders (agreed with the designer)
+
+The designer's asks: counties fitting their provinces exactly; settlement spots spread evenly through each county, with some of them along its water (for ports and bridges); big rivers' provinces being their water only, the land meeting along them (the river still greening the land round it); a fixed path network over the spots that every road and route uses; and traders as no moving units but as a route's traders, each with its carrying, its wealth and its round, shown on the route's card.
+
+Work order:
+1. Rivers as water only; counties fitted to their provinces.
+2. Spots: spread evenly, with water spots.
+3. The path network over the spots; roads and paths on it.
+4. Routes and traders, in place of the moving caravans and standing trades. No trader is moved day by day: each plans its round at the quarterly check (load the home town's surplus that stops along the route want, sell where it pays best, take on what later stops or home want, turn back when its cargo is gone or its range is reached), and delivers by its round's numbers every month. Where it is shown comes from its timetable. A route's card shows its treaties, its stops with goods in and out a month and the traders there now, and its traders (home, porters, animals and wagons, carrying, wealth, cargo, round). Routes join where they share a stop.
+5. Clean-up: towns' food bought from the countryside (catchment) folded into the ledger; the fallbacks for worlds without provinces (no longer reachable in the app) and unused code removed; the Peoples tab split.
+
+**Built: step 1, rivers as water only, and counties fitted to their provinces** (`core/provinces.ts` `bigRiverCourses`, `onRivers`, `provinceIndexAt`; `core/counties.ts` `fitBorders`, `borderProvince`; `ui/provinces.ts`).
+
+- **No river strips.** A big river (at least the set width) no longer takes the grid's points as a province of its own, a strip a grid step wide. Its points are a cut, as a cliff is: the land either side forms its own zones, growth never crosses them, and the points go to the land beside them. The old river provinces' seeds are let go.
+- **The land meets on the river's line.** A border between two land provinces that runs along a big river is laid on the river's own line (its points within a grid step of it moved onto it), so the land meets cleanly in the middle of the water. Its ends move with it, except ends on the coast or a lake shore, which stay on the painted coastline.
+- **River provinces are the water.** Each big river's course over land (where it is wide enough, not in a lake or the sea) is cut into stretches about a river province long (the River provinces setting). Each stretch is a province whose outline is the water itself, the river's line offset by half its width either side. It neighbours the land on both banks, the next stretch, the sea or lake at its mouth, and the river it flows into. Its ids are kept with the world (by river and stretch), so it keeps its id when the provinces are updated. Its banks are drawn as the water's edge, and its water is drawn over the land's border down its middle. Clicking the water finds the river province. The climate is unchanged: rivers still green the land round them.
+- **Counties fitted to their province.** Counties are traced on the grid, but a province's outline is smoothed and laid on coasts and rivers on its own, so a county border could stop short of it or run past it. Now each county border's end at the edge goes onto the outline's nearest point (the same point for every border ending there), and any points just before it that lay past the outline are dropped. Ends where three counties meet within the province stay. Every county border now ends on its province's outline, and none runs outside it.
+- **In a running world** the provinces change wherever big rivers run: the land given back to land provinces, and river provinces with new ids. Its land and people carry on by the provinces' ids.
+
+On the stand-in world over 220 years: 479 settlements, 454,000 in the countryside and 258,000 in the settlements, everyone fed at about 0.98, at the usual speed.
+
 ### 8.2 Species, races and the creator
 - **Species** set the biological base: the environments they live best in, and fixed traits.
 - **Races** are the individual peoples within a species, each a variation on the species, with its own preferences and traits.

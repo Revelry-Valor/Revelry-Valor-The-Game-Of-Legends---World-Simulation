@@ -39,8 +39,9 @@ export interface CountyMap {
   counties: County[];
   /** Each province's counties. */
   byProvince: number[][];
-  /** Borders between counties of one province (km points). */
+  /** Borders between counties of one province (km points), and the province each is in. */
   borders: number[][];
+  borderProvince: number[];
 }
 
 /** A repeatable number in [0, 1) from two integers. */
@@ -205,7 +206,9 @@ export function countiesOf(pm: ProvinceMap): CountyMap {
     for (let i = 0; i < c.pts.length; i += 2) out.push(Math.round(lx(c.pts[i]) * 100) / 100, Math.round(ly(c.pts[i + 1]) * 100) / 100);
     borders.push(out);
   }
-  const map = { label, counties, byProvince, borders };
+  const borderProvince = countyOfBorder(chains, counties);
+  fitBorders(borders, pm, borderProvince);
+  const map = { label, counties, byProvince, borders, borderProvince };
   cache.set(pm, map);
   return map;
 }
@@ -221,4 +224,79 @@ export function countyAt(pm: ProvinceMap, x: number, y: number): number {
     i = ((i % w) + w) % w;
   }
   return countiesOf(pm).label[j * w + i];
+}
+
+/** The province of each county border (in the order the borders were kept). */
+function countyOfBorder(chains: { left: number; right: number }[], counties: County[]): number[] {
+  const out: number[] = [];
+  for (const c of chains) if (c.left >= 0 && c.right >= 0 && counties[c.left].province === counties[c.right].province) out.push(counties[c.left].province);
+  return out;
+}
+
+/**
+ * County borders fitted to their province's outline (the province's borders are smoothed and laid
+ * on coasts and rivers on their own, so a county border traced on the grid can stop short of the
+ * outline or run past it): an end at the edge (outside the outline, or near it, and not where three
+ * counties meet within the province) goes onto the outline's nearest point, and any points just
+ * before it that lie past the outline are dropped.
+ */
+function fitBorders(borders: number[][], pm: ProvinceMap, provOf: number[]): void {
+  const endKey = (x: number, y: number) => `${Math.round(x * 100)},${Math.round(y * 100)}`;
+  const ends = new Map<string, number>();
+  for (const b of borders) for (const e of [0, b.length - 2]) ends.set(endKey(b[e], b[e + 1]), (ends.get(endKey(b[e], b[e + 1])) ?? 0) + 1);
+  const reach = pm.grid.px * 2;
+  borders.forEach((b, bi) => {
+    const rings = pm.rings[provOf[bi]] ?? [];
+    if (!rings.length || b.length < 4) return;
+    for (const atStart of [true, false]) {
+      const pts = atStart ? b.slice() : reverse(b);
+      // Where three counties meet within the province: left as it is.
+      if ((ends.get(endKey(pts[0], pts[1])) ?? 0) > 2) continue;
+      const inside = insideRings(rings, pts[0], pts[1]);
+      const q = nearestOnRings(rings, pts[0], pts[1]);
+      if (!q || (inside && q[2] > reach)) continue;
+      // The points just before it that lie past the outline go; the end goes onto the outline
+      // (the same point for every border that ends there).
+      let i = 2;
+      while (i < pts.length - 2 && !insideRings(rings, pts[i], pts[i + 1])) i += 2;
+      const fitted = [q[0], q[1], ...(inside && q[2] > 1e-6 ? pts.slice(0, 2) : []), ...pts.slice(i)];
+      const out = atStart ? fitted : reverse(fitted);
+      b.length = 0;
+      b.push(...out.map((v) => Math.round(v * 100) / 100));
+    }
+  });
+}
+const reverse = (p: number[]) => {
+  const out: number[] = [];
+  for (let i = p.length - 2; i >= 0; i -= 2) out.push(p[i], p[i + 1]);
+  return out;
+};
+/** Inside a province's outline (its rings, even–odd)? */
+export function insideRings(rings: number[][], x: number, y: number): boolean {
+  let inside = false;
+  for (const r of rings)
+    for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) {
+      const yi = r[i + 1];
+      const yj = r[j + 1];
+      if (yi > y !== yj > y && x < ((r[j] - r[i]) * (y - yi)) / (yj - yi) + r[i]) inside = !inside;
+    }
+  return inside;
+}
+/** The nearest point on an outline, and how far it is. */
+function nearestOnRings(rings: number[][], x: number, y: number): [number, number, number] | null {
+  let best: [number, number, number] | null = null;
+  for (const r of rings)
+    for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) {
+      const ax = r[j];
+      const ay = r[j + 1];
+      const dx = r[i] - ax;
+      const dy = r[i + 1] - ay;
+      const L2 = dx * dx + dy * dy || 1e-12;
+      const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / L2));
+      const qx = ax + dx * t;
+      const qy = ay + dy * t;
+      const d = Math.hypot(x - qx, y - qy);
+      if (!best || d < best[2]) best = [qx, qy, d];
+    }
+  return best;
 }

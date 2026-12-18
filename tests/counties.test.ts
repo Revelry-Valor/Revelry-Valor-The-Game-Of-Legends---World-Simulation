@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { computeClimate } from '../src/core/climate';
-import { countiesOf, countyAt, COUNTY_SQ_MI, ROOM_SQ_MI } from '../src/core/counties';
+import { countiesOf, countyAt, COUNTY_SQ_MI, insideRings, ROOM_SQ_MI } from '../src/core/counties';
 import { brushDefaults, type BrushId, type Stroke, type Surface } from '../src/core/paint';
 import { generateProvinces, PROVINCE_DEFAULTS, type ProvinceMap } from '../src/core/provinces';
 import { defaultSettings } from '../src/core/settings';
@@ -82,6 +82,36 @@ describe('counties', () => {
     const again = countiesOf({ ...pm });
     expect(again.counties.map((c) => [c.province, c.room, c.spots[0], c.spots[1]])).toEqual(a.counties.map((c) => [c.province, c.room, c.spots[0], c.spots[1]]));
     expect(a.borders.length).toBeGreaterThan(0);
+  });
+
+  it('fits every county border to its province: it ends on the province’s outline, never short of it or past it', () => {
+    const cm = countiesOf(pm);
+    const toRing = (rings: number[][], x: number, y: number) => {
+      let best = Infinity;
+      for (const r of rings)
+        for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) {
+          const [ax, ay, dx, dy] = [r[j], r[j + 1], r[i] - r[j], r[i + 1] - r[j + 1]];
+          const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1e-12)));
+          best = Math.min(best, Math.hypot(x - ax - dx * t, y - ay - dy * t));
+        }
+      return best;
+    };
+    const key = (x: number, y: number) => `${Math.round(x * 100)},${Math.round(y * 100)}`;
+    const ends = new Map<string, number>();
+    for (const b of cm.borders) for (const e of [0, b.length - 2]) ends.set(key(b[e], b[e + 1]), (ends.get(key(b[e], b[e + 1])) ?? 0) + 1);
+    let edge = 0;
+    const out: number[][] = [];
+    cm.borders.forEach((b, bi) => {
+      const rings = pm.rings[cm.borderProvince[bi]];
+      for (const e of [0, b.length - 2]) {
+        if (ends.get(key(b[e], b[e + 1]))! > 1) continue;
+        edge++;
+        expect(toRing(rings, b[e], b[e + 1])).toBeLessThan(0.05);
+      }
+      for (let i = 0; i < b.length; i += 2) if (!(insideRings(rings, b[i], b[i + 1]) || toRing(rings, b[i], b[i + 1]) < 0.05)) out.push([i / 2, b.length / 2, toRing(rings, b[i], b[i + 1])]);
+    });
+    expect(out).toEqual([]);
+    expect(edge).toBeGreaterThan(10);
   });
 });
 
