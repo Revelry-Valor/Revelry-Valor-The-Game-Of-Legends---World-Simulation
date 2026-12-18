@@ -33,6 +33,7 @@ import type { Army, Battle, Clan, LiveCulture, LiveFaith, LiveLanguage, RealmRel
 import type { Pop } from '../sim/pops';
 import { kindName, total, UNIT_KINDS } from '../sim/battle';
 import { govOf, preferredGov, realmName, rulerTitle } from '../sim/nations';
+import { chainOf, lordTitle, NATURES, RATE_MAX, RATE_MIN, setLord, topRank } from '../sim/court';
 import { opinionText, opinionWord, PACT_NAMES, relationOf } from '../sim/politics';
 import { faithColour, faithOf, ORGANIZATION_WORDS, realmFaith } from '../sim/faith';
 import { activeWars, overlordOf, REASON_WORDS, sideOf, tributariesOf, tributeLordOf, TRIBUTE_CRUSHING, vassalsOf, WALL_NAMES, wallLevel, warOutlook, type WarContext } from '../sim/wars';
@@ -1696,6 +1697,13 @@ export function createPeoples(d: PeoplesDeps): Peoples {
               const made = countyProduction(s, env).get(ci);
               const top = made ? Object.entries(made).sort((a, b) => b[1] - a[1]).slice(0, 6) : [];
               if (top.length) out.push({ label: 'County produces', value: `a year: ${top.map(([id, v]) => `${resInfoOf(env!, id)?.name ?? id} ${Math.round(v).toLocaleString()}`).join(', ')}` });
+              // Who holds it (court.ts): its seat's chain of holders.
+              const seatT = Object.entries(s.titles ?? {}).find(([k]) => k === `c:${countyKey(env!, ci)}`)?.[1];
+              const seatSt = seatT?.seat !== undefined ? s.settlements.find((q) => q.id === seatT.seat) : undefined;
+              if (seatSt) {
+                const chain = chainOf(s, lib(), seatSt);
+                if (chain.length) out.push({ label: 'County held by', value: chain.map((c) => `${c.title}${c.who ? ` (${NATURES[c.who.nature]?.label.toLowerCase() ?? c.who.nature}, ${Math.round(c.rate * 100)}%)` : ''}`).join(' → ') });
+              }
               // Its market (ledger.ts): the settlement on the road, the market's takings and deals, its standing trades.
               const book = s.ledger?.[countyKey(env, ci)];
               const gate = book?.gate !== undefined ? s.settlements.find((q) => q.id === book.gate && !q.ruined) : undefined;
@@ -1926,6 +1934,52 @@ export function createPeoples(d: PeoplesDeps): Peoples {
       h('div', { class: 'muted' }, 'Families of a race it is closed to don’t spread into its provinces (those already there stay). A realm wary of others closes its land on its own once a race’s families are a good share of its countryside; one you open stays open.'),
     );
   };
+  /** A settlement's holders, from its own up to the ruler (court.ts), with each one's nature and rate. */
+  const holdersLine = (st: Settlement): HTMLElement | null => {
+    const chain = chainOf(sim!, lib(), st);
+    if (!chain.length) return null;
+    const order = chain[0].who?.order;
+    const good = order && order.settlement === st.id ? (order.good === 'food' ? 'grow more food' : `work ${env?.resInfo.find((r) => r.id === order.good)?.name.toLowerCase() ?? order.good}`) : '';
+    return h('div', {},
+      h('span', { class: 'muted' }, 'Held by '),
+      chain.map((c) => `${c.title}${c.who ? ` (${NATURES[c.who.nature]?.label.toLowerCase() ?? c.who.nature}, takes ${Math.round(c.rate * 100)}%)` : ` (takes ${Math.round(c.rate * 100)}%)`}`).join(', under '),
+      good ? h('span', { class: 'muted' }, `. Ordered to ${good} since year ${yearOf(order!.since)} (besides its needs and its county's role).`) : '.',
+    );
+  };
+  /** A realm's court (court.ts): its lords from the great lords down to the counties, each with their nature and rate, set by hand. */
+  const courtPart = (cn: Clan): HTMLElement | null => {
+    const s = sim!;
+    const L = lib();
+    const r = cn.realm!;
+    const lords = (s.lords ?? []).filter((l) => l.clan === cn.id);
+    if (!lords.length && !r.taxed) return null;
+    const ranked = lords.map((l) => ({ l, rank: topRank(s, l.id) })).sort((a, b) => b.rank - a.rank || (b.l.income ?? 0) - (a.l.income ?? 0));
+    const shown = ranked.filter((x) => x.rank >= 2).slice(0, 12);
+    const count = (k: number) => ranked.filter((x) => x.rank === k).length;
+    const redo = () => {
+      d.changed();
+      render();
+    };
+    const rateBox = (v: number, set: (v: number) => void) =>
+      h('input', { type: 'number', class: 'small-num', min: String(RATE_MIN * 100), max: String(RATE_MAX * 100), step: '5', value: String(Math.round(v * 100)), 'aria-label': 'Rate (%)', title: 'What they take from those below them (10–60%)', onchange: (e: Event) => set(Number((e.target as HTMLInputElement).value) / 100) });
+    return h('div', {},
+      h('div', { class: 'econ-head' }, 'Its court'),
+      h('div', {}, `${rulerTitle(L, cn)} ${r.ruler.name} takes `, rateBox(r.rate ?? RATE_MIN, (v) => { r.rate = Math.max(RATE_MIN, Math.min(RATE_MAX, v)); redo(); }), `% from those below${r.taxed ? `; last year ${Math.round(r.taxed).toLocaleString()} in taxes reached the crown (${Math.round(r.treasury ?? 0).toLocaleString()} in all)` : ''}.`),
+      h('div', { class: 'muted' }, [4, 3, 2, 1].map((k) => (count(k) ? `${count(k)} ${lordTitle(L, cn, k, false).toLowerCase()}${count(k) === 1 ? '' : 's'}` : '')).filter(Boolean).join(', ') || 'No lords yet: the land is given out at the next year’s court.'),
+      shown.length
+        ? h('ul', { class: 'econ-list court-list' }, ...shown.map(({ l, rank }) => h('li', {},
+            h('div', {}, `${lordTitle(L, cn, rank, l.female)} ${l.name}`, h('span', { class: 'muted' }, ` of the house of ${l.house}, ${Math.floor((s.day - l.born) / 360)}${l.general ? ', a general' : ''}${l.income ? `; took ${Math.round(l.income).toLocaleString()}, paid ${Math.round(l.paid ?? 0).toLocaleString()}` : ''}`)),
+            h('div', { class: 'court-ctl' },
+              h('select', { 'aria-label': 'Nature', onchange: (e: Event) => { setLord(s, l.id, { nature: (e.target as HTMLSelectElement).value }); redo(); } }, ...Object.entries(NATURES).map(([k, n]) => h('option', { value: k, ...(k === l.nature ? { selected: '' } : {}) }, n.label))),
+              rateBox(l.rate, (v) => { setLord(s, l.id, { rate: v }); redo(); }),
+              '%',
+              h('label', { class: 'small', title: 'Kept by your hand: never dies, and keeps their land' }, h('input', { type: 'checkbox', ...(l.kept ? { checked: '' } : {}), onchange: (e: Event) => { setLord(s, l.id, { kept: (e.target as HTMLInputElement).checked }); redo(); } }), ' keep'),
+            ))))
+        : null,
+      ranked.filter((x) => x.rank >= 2).length > 12 ? h('div', { class: 'muted' }, `…and ${ranked.filter((x) => x.rank >= 2).length - 12} more.`) : null,
+      h('div', { class: 'muted' }, 'Each lord takes their rate of what those below them take in, up to the crown; people pay their own holder. A lord’s nature sets their rate (10–60%) and their orders: the greedy, ambitious and industrious have their county’s seat work the good its land is richest in; the just, generous and cautious have it grow more food when it goes short. An order is worked besides the settlement’s needs and its county’s role, never in their place. Land passes to an heir where the realm hands land down, else back to the liege; conquered land goes to the general who took it.'),
+    );
+  };
   const realmCard = (cn: Clan): HTMLElement => {
     const L = lib();
     const s = sim!;
@@ -1955,6 +2009,7 @@ export function createPeoples(d: PeoplesDeps): Peoples {
       r && cultureOf(sim!, cn.culture) ? h('div', {}, `Its culture: the ${cultureOf(sim!, cn.culture)!.name}${r.accepted?.length ? `; also counts as its own the ${r.accepted.map((id) => cultureOf(sim!, id)?.name ?? '?').join(', the ')}` : ''}`, h('span', { class: 'muted' }, ' — accepted peoples share its privileges, so their elites have reason to take up its ways.')) : null,
       r ? h('div', {}, `Centralization: ${pct(r.centralization)}`, h('span', { class: 'muted' }, ' — how far its orders are felt; raised by writing, records, taxes, riders and roads.')) : null,
       r ? landLaw(cn) : null,
+      r ? courtPart(cn) : null,
       towns.length > 1 ? h('div', { class: 'econ-head' }, 'How firmly it holds its towns') : null,
       towns.length > 1 ? h('ul', { class: 'econ-list' }, ...towns.slice(0, 12).map((q) => h('li', { class: 'clickable', onclick: () => { selected = q.id; selectedRealm = null; render(); d.redraw(); } }, h('span', {}, q.name, q.id === r?.capital ? h('span', { class: 'muted' }, ' (capital)') : null, q.culture !== cn.culture && cultureOf(s, q.culture) ? h('span', { class: 'muted' }, ` · ${cultureOf(s, q.culture)!.name}`) : null), h('span', { class: 'num' }, pct(q.control ?? 0))))) : null,
       towns.length > 12 ? h('div', { class: 'muted' }, `…and ${towns.length - 12} more.`) : null,
@@ -2819,6 +2874,7 @@ export function createPeoples(d: PeoplesDeps): Peoples {
                 return h('div', { class: 'warn' }, `Under siege by the ${by?.name ?? 'enemy'} for ${s.day - st.besieged!.since} days${by?.siege?.breach ? `; walls ${Math.round(by.siege.breach * 100)}% breached` : ''}. Only the fields within the walls are worked, and no caravans go out.`);
               })()
             : null,
+          !st.ruined && !st.layer ? holdersLine(st) : null,
           !st.ruined && st.prince ? h('div', {}, `Ruled for its realm by the high prince of the house of ${st.prince} (its old ruling line).`) : null,
           !st.ruined && st.claimedBy?.some((q) => clanOf(q)) ? h('div', { class: 'muted' }, `Claimed by ${st.claimedBy.map((q) => clanOf(q)).filter((q): q is Clan => !!q).map((q) => realmName(L, q)).join(', ')} (who once held it).`) : null,
           !st.ruined && s.started && st.loyalty !== undefined && clan?.realm?.capital !== st.id

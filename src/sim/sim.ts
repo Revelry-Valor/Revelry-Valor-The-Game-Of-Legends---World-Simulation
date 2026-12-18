@@ -15,12 +15,13 @@ import { blendYear, subracesYear } from './subraces';
 import { countyUse, roomOfTier, spotFor } from './countyroom';
 import { countyAt } from '../core/counties';
 import { bindProvinces, claimNear, heldArea, holderOf, provAt, provinceSpan, provincesNear, setHolder, tidyProvinces, transferAll, useProvinces } from './land';
-import { landCell, PLANT_K, type Env } from './env';
+import { landCell, PLANT_K, type Env, type ResInfo } from './env';
 import { attraction, hardBirths, hardDeaths, type Wants } from './attraction';
 import { adaptYear } from './adapt';
 import { economyMonth, forgetReach, ledgerMonth, newEconomy } from './economy';
 import { countyQuarter, dealsMonth } from './ledger';
-import { caravansDay, linksYear, tradeMonth, type TradeContext } from './trade';
+import { baseWorth, caravansDay, linksYear, tradeMonth, type TradeContext } from './trade';
+import { courtYear } from './court';
 import { WAYS, waysYear } from './ways';
 import { markThinned, thinned } from './thinned';
 import { cultureFx, cultureOf, cultureYear, ensureCulture, leanAt, leansOf, localYear, note, pushes, townFx, traditionsHere, type CultureFx, type Leans } from './culture';
@@ -370,6 +371,45 @@ function newClan(sim: SimState, lib: Library, species: string, race: string, cul
 }
 
 /** What naming rulers and judging their years needs. */
+/** Each good's average over the world's land (for how rich a place is in it). */
+const worldMeans = new WeakMap<Env, Record<string, number>>();
+function worldMean(env: Env, id: string): number {
+  let m = worldMeans.get(env);
+  if (!m) worldMeans.set(env, (m = {}));
+  if (m[id] === undefined) {
+    const A = env.res[id];
+    let n = 0;
+    let sum = 0;
+    if (A) for (let k = 0; k < env.n; k++) if (env.land[k]) [n, sum] = [n + 1, sum + A[k]];
+    m[id] = n ? sum / n : 0;
+  }
+  return m[id];
+}
+
+/**
+ * Where round a settlement the land is best for a good of that kind (within 20 km, a good it knows
+ * how to work): by how much there is; or, with `worth`, the good its land is richest in against the
+ * world at large (at least half as rich again), weighed by what it is worth.
+ */
+export function landBest(env: Env, lib: Library, st: Settlement, match: (r: ResInfo) => boolean, worth = false): { id: string; v: number } {
+  let id = '';
+  let v = 0;
+  const near = cellsNear(env, st.x, st.y, 20).filter((c) => env.land[c]);
+  for (const r of env.resInfo) {
+    if (!match(r) || !canWork((t) => knows(lib, st, t), r.source, r.id)) continue;
+    const A = env.res[r.id];
+    if (!A) continue;
+    let avg = near.reduce((n, k) => n + A[k], 0) / Math.max(1, near.length);
+    if (worth) {
+      const rich = avg / Math.max(1e-6, worldMean(env, r.id));
+      if (rich < 1.5) continue;
+      avg = rich * Math.sqrt(baseWorth(env, r.id));
+    }
+    if (avg > v) [v, id] = [avg, r.id];
+  }
+  return { id, v };
+}
+
 function rulerContext(sim: SimState, lib: Library) {
   return {
     sim,
@@ -1236,20 +1276,7 @@ function monthly(sim: SimState, env: Env, lib: Library, info: Info): void {
   if (env.pmap) {
     dealsMonth(sim);
     if (sim.day % (DAYS_PER_MONTH * 3) === 0) {
-      countyQuarter(sim, env, (st) => info(st)?.need ?? 1, (st, match) => {
-        // Where round it the land is best for a good of that kind, and it knows how.
-        let id = '';
-        let v = 0;
-        const near = cellsNear(env, st.x, st.y, 20).filter((c) => env.land[c]);
-        for (const r of env.resInfo) {
-          if (!match(r) || r.food || !canWork((t) => knows(lib, st, t), r.source, r.id)) continue;
-          const A = env.res[r.id];
-          if (!A) continue;
-          const avg = near.reduce((n, k) => n + A[k], 0) / Math.max(1, near.length);
-          if (avg > v) [v, id] = [avg, r.id];
-        }
-        return { id, v };
-      }, (text, x, y) => log(sim, text, x, y));
+      countyQuarter(sim, env, (st) => info(st)?.need ?? 1, (st, match) => landBest(env, lib, st, (r) => !r.food && match(r)), (text, x, y) => log(sim, text, x, y));
     }
   }
   const lc = layerContext(sim, env, lib);
@@ -1570,6 +1597,8 @@ function yearly(sim: SimState, env: Env, lib: Library, info: Info): void {
   faithYear(nc);
   // Royal families, factions, diplomacy and spies (politics.ts).
   const { pactRoads } = politicsYear({ ...nc, newClan: (from) => newClan(sim, lib, from.species, from.race, from.culture, from.id) });
+  // The court: the chain of land, lords dying and their land passing on, taxes, orders (court.ts).
+  courtYear({ ...nc, best: (st, match, worth) => landBest(env, lib, st, match, worth) });
   // Going to war (wars.ts).
   warsYear(warContext(sim, env, lib, info));
   // Village paths: every settlement and farm village walks to those within a day's walk, by way of

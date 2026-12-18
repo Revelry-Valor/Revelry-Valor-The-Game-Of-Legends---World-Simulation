@@ -116,6 +116,48 @@ export interface Realm {
   closedTo?: { race: string; since: number; byHand?: boolean }[];
   /** Races the author has opened its land to by hand (it won't close it to them on its own). */
   openTo?: string[];
+  /** The ruler's rate on those below (court.ts; 10% unless set by hand), what it took in taxes last year, and all it has taken. */
+  rate?: number;
+  taxed?: number;
+  treasury?: number;
+}
+
+/** A lord of the court (court.ts): holds titles in a realm, taxes those below, gives orders. */
+export interface Lord {
+  id: number;
+  name: string;
+  house: string;
+  female: boolean;
+  born: number;
+  since: number;
+  clan: number;
+  /** Their nature (court.ts NATURES): it sets their rate and their orders. */
+  nature: string;
+  /** Their rate on those below them (0.1–0.6). */
+  rate: number;
+  wealth: number;
+  /** Last year: what they took in, and what they paid their liege. */
+  income?: number;
+  paid?: number;
+  /** Their standing order to their county's seat: the good it is to work. */
+  order?: { settlement: number; good: string; since: number; byHand?: boolean };
+  /** A general given land for taking it. */
+  general?: boolean;
+  /** Kept by the author's hand: never dies, never loses their land to the court's own workings. */
+  kept?: boolean;
+}
+
+/** A title of land (court.ts), keyed "d:clan:province id" (duchy), "p:province id", "c:county key", "t:settlement id". */
+export interface Title {
+  /** Its holder: a lord's id, or −1 the ruler. */
+  holder: number;
+  clan: number;
+  /** The title above it ('' the realm itself). */
+  liege: string;
+  since: number;
+  /** Its seat (a settlement id), and a place name for a town's holding. */
+  seat?: number;
+  place?: string;
 }
 
 /** Fighters by kind. */
@@ -434,6 +476,8 @@ export interface Economy {
   scan?: { day: number; pop: number; tier: number; techs: number; besieged: boolean };
   rescan?: boolean;
   focus?: string;
+  /** Its lord's standing order (court.ts): a good to work besides its needs and its county's role, or 'food' to grow more food. */
+  order?: string;
   wealth?: number;
 }
 
@@ -735,6 +779,9 @@ export interface SimState {
   provLock?: Record<string, boolean>;
   /** The counties' books (ledger.ts), by county key ("province id:county"): the county's market takings, its standing deals, and its shortages. */
   ledger?: Record<string, import('./ledger').CountyBook>;
+  /** The court (court.ts): lords, and the titles of land they hold. */
+  lords?: Lord[];
+  titles?: Record<string, Title>;
   /** Standing trades between counties' gates (ledger.ts `TradeLink`, trade.ts). */
   links?: import('./ledger').TradeLink[];
   /** Provinces whose capacity the author has set (by province id): how many people, all races together, its land feeds. */

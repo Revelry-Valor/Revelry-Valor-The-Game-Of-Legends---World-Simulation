@@ -1,0 +1,209 @@
+import { beforeAll, describe, expect, it } from 'vitest';
+import { computeClimate } from '../src/core/climate';
+import { countiesOf } from '../src/core/counties';
+import { brushDefaults, type BrushId, type Stroke, type Surface } from '../src/core/paint';
+import { generateProvinces, PROVINCE_DEFAULTS, type ProvinceMap } from '../src/core/provinces';
+import { defaultSettings } from '../src/core/settings';
+import { defaultLibrary } from '../src/core/libstore';
+import type { Library } from '../src/core/library';
+import { buildEnv, type Env } from '../src/sim/env';
+import { addDawnCity, newSim } from '../src/sim/sim';
+import { bindProvinces, setHolder } from '../src/sim/land';
+import { chainOf, courtYear, NATURES, RATE_MAX, RATE_MIN, rateOf, setLord, type CourtContext } from '../src/sim/court';
+import { countyKey } from '../src/sim/ledger';
+import { baseWorth } from '../src/sim/trade';
+import type { Clan, Economy, Settlement, SimState } from '../src/sim/state';
+
+const settings = defaultSettings({ widthKm: 3000, heightKm: 2000, northLatitude: 45, seed: 12 });
+const surface: Surface = { strokes: [], nextId: 1 };
+const add = (brush: BrushId, pts: number[], o: Partial<Stroke> = {}) => surface.strokes.push({ ...brushDefaults(brush), id: surface.nextId++, pts, roughness: 0.2, ...o } as Stroke);
+add('land', [1500, 1000], { size: 2200, roughness: 0.1 });
+let pm: ProvinceMap;
+let env: Env;
+let lib: Library;
+beforeAll(() => {
+  const cl = computeClimate(surface, settings);
+  pm = generateProvinces(surface, settings, cl, { sizeMi: PROVINCE_DEFAULTS.sizeMi, seaFactor: PROVINCE_DEFAULTS.seaFactor });
+  lib = defaultLibrary();
+  env = buildEnv(cl, lib, surface, pm);
+}, 180000);
+
+const econ = (made: Record<string, number>): Economy => ({ stores: { grain: 5000 }, jobs: {}, made, crop: 0, cropId: '', harvest: null, comfort: 1, rates: {}, scan: { day: 0, pop: 300, tier: 0, techs: 0, besieged: false } });
+
+/** A feudal realm with a town in the first county of each of `n` provinces near the middle (the first its capital), and a second town in the capital's county. */
+function realm(n: number, gov = 'feudal-kingdom') {
+  const cm = countiesOf(pm);
+  const sim = newSim(env, 3);
+  bindProvinces(sim, env);
+  const provs = [...new Set(cm.counties.filter((c) => c.spots.length >= 4).map((c) => c.province))]
+    .sort((a, b) => Math.hypot(env.prov.x[a] - 1500, env.prov.y[a] - 1000) - Math.hypot(env.prov.x[b] - 1500, env.prov.y[b] - 1000))
+    .slice(0, n);
+  const human = lib.species.find((s) => s.name === 'Human')!.races[0].id;
+  const first = cm.counties[cm.byProvince[provs[0]].find((ci) => cm.counties[ci].spots.length >= 4)!];
+  const cap = addDawnCity(sim, env, lib, human, first.spots[0], first.spots[1], 2000)!;
+  cap.economy = econ({ grain: 100 });
+  const clan = sim.clans.find((q) => q.id === cap.clan)!;
+  clan.realm = { gov, since: 0, capital: cap.id, centralization: 0.5, ruler: { name: 'Aldric', house: 'Aldric', female: false, born: -30 * 360, since: 0 }, reigns: 1, family: [{ name: 'Beren', house: 'Aldric', female: false, born: -20 * 360 }] };
+  const towns: Settlement[] = [cap];
+  const mk = (x: number, y: number, name: string, pop: number) => {
+    const st: Settlement = { ...cap, id: sim.nextId++, name, kind: 'village', holyTo: [], x, y, pop, economy: econ({ grain: 20 }) };
+    sim.settlements.push(st);
+    towns.push(st);
+    return st;
+  };
+  mk(first.spots[2], first.spots[3], 'Hamlet', 200);
+  provs.forEach((p, i) => {
+    setHolder(sim, env, p, clan.id);
+    if (i === 0) return;
+    const c = cm.counties[cm.byProvince[p].find((ci) => cm.counties[ci].spots.length >= 4)!];
+    mk(c.spots[0], c.spots[1], `Town${i}`, 500 + i);
+  });
+  return { sim, clan, cap, towns, provs, cm };
+}
+
+const ctx = (sim: SimState, log: string[], o: Partial<CourtContext> = {}): CourtContext => {
+  let k = 0;
+  const food = env.resInfo.find((r) => r.food)!.id;
+  const rich = env.resInfo.find((r) => !r.food)!.id;
+  return {
+    sim,
+    env,
+    lib,
+    rand: () => 0.5,
+    name: () => `Name${k++}`,
+    lifespan: () => 70,
+    log: (t) => log.push(t),
+    best: (_st, match) => ({ id: match({ food: true } as never) ? food : rich, v: 1 }),
+    ...o,
+  };
+};
+
+describe('lords and the court (stage 3)', () => {
+  it('builds the chain of land: the ruler keeps the capital’s province, lords for the rest, a holder for a second town', () => {
+    const { sim, clan, cap, towns, provs } = realm(3);
+    const log: string[] = [];
+    courtYear(ctx(sim, log));
+    const t = sim.titles!;
+    expect(t[`p:${pm.provinces[provs[0]].id}`].holder).toBe(-1);
+    for (const p of provs.slice(1)) expect(t[`p:${pm.provinces[p].id}`].holder).toBeGreaterThanOrEqual(0);
+    // The capital's county is the ruler's (its seat); the second town there has a holder of its own.
+    const hamlet = towns.find((q) => q.name === 'Hamlet')!;
+    expect(t[`t:${hamlet.id}`].holder).toBeGreaterThanOrEqual(0);
+    expect(Object.entries(t).find(([k, q]) => k.startsWith('c:') && q.seat === cap.id)![1].holder).toBe(-1);
+    // At the start, the family first: the ruler's kin holds a province.
+    expect(sim.lords!.some((l) => l.name === 'Beren' && l.house === 'Aldric')).toBe(true);
+    expect(log.some((x) => /has given out the land of the realm/.test(x))).toBe(true);
+    // The chain above the second town reaches the ruler.
+    const chain = chainOf(sim, lib, hamlet);
+    expect(chain[0].title).toMatch(/^(Knight|Dame) /);
+    expect(chain[chain.length - 1].title).toBe('King Aldric');
+    // The same land next year: the same lords.
+    const before = JSON.stringify(sim.titles);
+    courtYear(ctx(sim, log));
+    expect(JSON.stringify(sim.titles)).toBe(before);
+    void clan;
+  });
+
+  it('has great lords once a realm has six provinces, each over the provinces nearest them', () => {
+    const { sim, provs } = realm(11);
+    courtYear(ctx(sim, []));
+    const duchies = Object.keys(sim.titles!).filter((k) => k.startsWith('d:'));
+    expect(duchies.length).toBe(2);
+    const under = provs.map((p) => sim.titles![`p:${pm.provinces[p].id}`].liege);
+    expect(under.filter((l) => l === '').length).toBeGreaterThan(0);
+    expect(under.filter((l) => l.startsWith('d:')).length).toBeGreaterThan(0);
+  });
+
+  it('taxes up the chain: people pay their holder, each holder their liege’s rate, the rest to the ruler', () => {
+    const { sim, clan, towns } = realm(2);
+    courtYear(ctx(sim, []));
+    const town = towns.find((q) => q.name === 'Town1')!;
+    const holder = sim.lords!.find((l) => l.id === sim.titles![Object.keys(sim.titles!).find((k) => k.startsWith('c:') && sim.titles![k].seat === town.id)!].holder)!;
+    const worth = 20 * 12 * baseWorth(env, 'grain');
+    expect(holder.income).toBeCloseTo(worth * holder.rate, 3);
+    expect(holder.paid).toBeCloseTo(holder.income! * RATE_MIN, 3);
+    expect(clan.realm!.taxed!).toBeGreaterThan(0);
+    expect(town.economy!.wealth!).toBeCloseTo(-worth * holder.rate, 3);
+  });
+
+  it('gives conquered land to the general who took it', () => {
+    const { sim, provs } = realm(2);
+    courtYear(ctx(sim, []));
+    // Another realm takes the second province.
+    const other = { ...sim.clans[0], id: 99, name: 'Foe' } as Clan;
+    other.realm = { gov: 'feudal-kingdom', since: 0, capital: -1, centralization: 0.5, ruler: { name: 'Gorm', house: 'Gorm', female: false, born: -30 * 360, since: 0 }, reigns: 1, heroes: [{ name: 'Hald Ironside', kind: 'general', power: 3, born: -25 * 360, deeds: 2, female: false }] };
+    sim.clans.push(other);
+    // Its army in the field, by the land it took, led by another general.
+    sim.armies = [{ clan: 99, x: env.prov.x[provs[1]], y: env.prov.y[provs[1]], heroes: [{ name: 'Sigrun Bold', kind: 'general', power: 4, born: -30 * 360, deeds: 5, female: true }] } as never];
+    setHolder(sim, env, provs[1], 99);
+    const log: string[] = [];
+    courtYear(ctx(sim, log));
+    const t = sim.titles![`p:${pm.provinces[provs[1]].id}`];
+    expect(t.clan).toBe(99);
+    const lord = sim.lords!.find((l) => l.id === t.holder)!;
+    expect(lord.name).toBe('Sigrun Bold');
+    expect(lord.general).toBe(true);
+    expect(log.some((x) => /for taking it/.test(x))).toBe(true);
+  });
+
+  it('passes a dead lord’s land to their heir where land is handed down, else back to their liege', () => {
+    for (const [gov, heir] of [['feudal-kingdom', true], ['empire', false]] as const) {
+      const { sim, provs } = realm(2, gov);
+      courtYear(ctx(sim, []));
+      const key = `p:${pm.provinces[provs[1]].id}`;
+      const old = sim.lords!.find((l) => l.id === sim.titles![key].holder)!;
+      old.born = -200 * 360;
+      courtYear(ctx(sim, [], { rand: () => 0.3 }));
+      const now = sim.lords!.find((l) => l.id === sim.titles![key].holder)!;
+      expect(now.id).not.toBe(old.id);
+      expect(now.house === old.house).toBe(heir);
+    }
+  });
+
+  it('gives orders by a lord’s nature: the greedy work the richest good, the careful grow food when short', () => {
+    const { sim, towns } = realm(2);
+    courtYear(ctx(sim, []));
+    const town = towns.find((q) => q.name === 'Town1')!;
+    const key = Object.keys(sim.titles!).find((k) => k.startsWith('c:') && sim.titles![k].seat === town.id)!;
+    const lord = sim.lords!.find((l) => l.id === sim.titles![key].holder)!;
+    const log: string[] = [];
+    setLord(sim, lord.id, { nature: 'greedy' });
+    courtYear(ctx(sim, log));
+    expect(town.economy!.order).toBe(env.resInfo.find((r) => !r.food)!.id);
+    expect(log.some((x) => /has ordered Town1 to work/.test(x))).toBe(true);
+    // Besides its county's role, never in its place.
+    expect(town.economy!.focus).toBeUndefined();
+    // The order stands: kept to, not given again, the next year.
+    const n = log.length;
+    courtYear(ctx(sim, log));
+    expect(town.economy!.order).toBe(env.resInfo.find((r) => !r.food)!.id);
+    expect(log.slice(n).some((x) => /has ordered/.test(x))).toBe(false);
+    setLord(sim, lord.id, { nature: 'cautious' });
+    town.fed = 0.8;
+    courtYear(ctx(sim, log));
+    expect(town.economy!.order).toBe('food');
+    expect(log.some((x) => /has ordered Town1 to grow more food/.test(x))).toBe(true);
+    // A lord who gives no orders: the settlement's own again.
+    setLord(sim, lord.id, { nature: 'pious' });
+    courtYear(ctx(sim, log));
+    expect(town.economy!.order).toBeUndefined();
+  });
+
+  it('sets rates by nature within a tenth and three fifths, and lets the author set a lord by hand', () => {
+    for (const n of Object.keys(NATURES)) {
+      expect(rateOf(n)).toBeGreaterThanOrEqual(RATE_MIN);
+      expect(rateOf(n, 0.05)).toBeLessThanOrEqual(RATE_MAX);
+    }
+    expect(rateOf('cruel')).toBeGreaterThan(rateOf('generous'));
+    const { sim, provs } = realm(2);
+    courtYear(ctx(sim, []));
+    const lord = sim.lords!.find((l) => l.id === sim.titles![`p:${pm.provinces[provs[1]].id}`].holder)!;
+    setLord(sim, lord.id, { rate: 0.9, kept: true });
+    expect(lord.rate).toBe(RATE_MAX);
+    // Kept: never dies.
+    lord.born = -500 * 360;
+    courtYear(ctx(sim, [], { rand: () => 0 }));
+    expect(sim.lords!.some((l) => l.id === lord.id)).toBe(true);
+    void countyKey;
+  });
+});

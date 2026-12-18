@@ -565,7 +565,8 @@ export function scanRates(c: MonthContext): void {
   const chunk = Math.max(1, Math.round(W / 50));
   let planned = 0;
   let foodWorkers = 0;
-  const target = need * 1.15;
+  // A lord's order to grow more food (court.ts): more over what it eats.
+  const target = need * (e.order === 'food' ? 1.4 : 1.15);
   while (planned < target && foodWorkers + chunk <= W * foodMax) {
     let bj: Job | null = null;
     let bm = 0;
@@ -591,6 +592,15 @@ export function scanRates(c: MonthContext): void {
   }
   if (e.focus && free > 0) {
     const r = resInfoOf(env, e.focus);
+    if (r && rateOf(r) > 0 && (R.avail[r.id] ?? 0) > 0.01) {
+      const n = Math.floor(free * 0.4);
+      count[r.id] = (count[r.id] ?? 0) + n;
+      free -= n;
+    }
+  }
+  // Its lord's order: a good of their choosing, from the hands left.
+  if (e.order && e.order !== 'food' && free > 0) {
+    const r = resInfoOf(env, e.order);
     if (r && rateOf(r) > 0 && (R.avail[r.id] ?? 0) > 0.01) {
       const n = Math.floor(free * 0.4);
       count[r.id] = (count[r.id] ?? 0) + n;
