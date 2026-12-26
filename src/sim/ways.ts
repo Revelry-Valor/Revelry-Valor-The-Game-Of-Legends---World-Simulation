@@ -170,6 +170,8 @@ export interface WaysContext {
   paid?: (st: Settlement, taken: Map<Settlement, Record<string, number>>, royal: boolean) => void;
   /** County roads to make where busy (countyroads.ts): from a seat out to its settlements, and each seat's half of the way to its neighbours. */
   countyRoads?: { from: Settlement; to: Settlement; cells: number[]; half: boolean }[];
+  /** The way between two settlements over the spot network (countyroads.ts `spotWay`), where there is one. */
+  way?: (a: Settlement, b: Settlement) => number[] | null;
 }
 
 /** Share of a county road's way that must be worn into a trail before its lord makes it a road. */
@@ -275,7 +277,7 @@ function buildToward(c: WaysContext, from: Settlement, to: Settlement, kind = ''
   if (best.tier < 2) return;
   const fk = landCell(env, from.x, from.y);
   const tk = landCell(env, to.x, to.y);
-  let cells = path && path.length > 1 ? (path[0] === fk ? path : path[path.length - 1] === fk ? [...path].reverse() : path) : findWay(sim, env, fk, tk)?.cells ?? [];
+  let cells = path && path.length > 1 ? (path[0] === fk ? path : path[path.length - 1] === fk ? [...path].reverse() : path) : (c.way?.(from, to) ?? findWay(sim, env, fk, tk)?.cells) ?? [];
   if (!cells.length) cells = pathCells(env, from.x, from.y, to.x, to.y, c.cellAt);
   let built = 0;
   for (let i = 0; i < cells.length; i++) {

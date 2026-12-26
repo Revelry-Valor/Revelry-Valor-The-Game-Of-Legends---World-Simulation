@@ -1793,6 +1793,15 @@ On the stand-in world over 220 years: 479 settlements, 454,000 in the countrysid
 
 On the stand-in world over 220 years: 510 settlements (479 before), 520,000 in the countryside and 380,000 in the settlements, everyone fed at about 0.99.
 
+**Built: step 3, the path network over the spots** (`core/spotnet.ts`; `sim/countyroads.ts` `edgeWay`, `spotWay`; `sim/roads.ts` `villagePaths`; `sim/ways.ts`; `sim/sim.ts`; `ui/provinces.ts`).
+
+- **The network.** Worked out once for the provinces and kept, whether or not settlements stand on its spots. Within a county, each spot links to its nearest few (five weighed), but not to one it reaches by way of another barely out of the way (a fifth longer at most), and the county's spots are all joined up (a piece cut off joins the rest by its nearest pair). Neighbouring counties are linked by their nearest spots. Where that link would cross a big river, two river spots on its banks are linked instead, if they are not twice as far apart. A link over a big river's water is a crossing, where a bridge may stand.
+- **Ways over the land.** Each link's way over the climate grid is worked out the first time it is needed and kept: straight for a short link (most are), over the easiest ground for a long one. The way between two places runs from the spot nearest the one to the spot nearest the other, link by link, by the shortest way over the network.
+- **Everything goes by it.** The county paths (each place to its county's seat, seats to their neighbours) run over the network and wear its links, so trails form along it. County roads, royal roads and trade routes' roads are built along it, and bridges where its links cross rivers. Traders go by the walking network, which now runs on it.
+- **On the map.** The Provinces map draws the network between the spots, its river crossings in blue.
+
+On a new stand-in world (the old one was lost with an earlier machine; three peoples, a big river and a lake, 40 years in, rifts held shut), over 220 years against the same world before this step, on two seeds: roads now form along the network (124 to 239 points of paved road against 116 and none), with more trail (7,422 and 7,344 points against 5,540 and 6,935). There were fewer settlements, 326 and 508 against 653 and 592, with 482,000 to 508,000 in them against 602,000 to 753,000, and as many or more in the countryside. Everyone was fed at about 0.99. The likely cause: a farm village draws its villagers partly by the traffic passing it, and the ways now run spot to spot, through the villages between. So traffic is spread over most villages where it used to gather on a few, and fewer of them grow into towns. On the first seed many small settlements on newly farmed land dwindled back into farm villages together in one decade (an existing rule, not a war).
+
 
 ### 8.2 Species, races and the creator
 - **Species** set the biological base: the environments they live best in, and fixed traits.

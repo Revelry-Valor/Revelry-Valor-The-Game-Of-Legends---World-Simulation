@@ -12,7 +12,8 @@ import { addDawnCity, makeRoom, newSim, raceInfo } from '../src/sim/sim';
 import { countyProduction, countyUse, roomOfTier, settlementMakes, spotFor } from '../src/sim/countyroom';
 import { countyKey, countyQuarter, countyTowns, dealsMonth, gatesOf, MARKET_FEE } from '../src/sim/ledger';
 import { caravansDay, linksYear, tradeMonth, type TradeContext } from '../src/sim/trade';
-import { countyNeighbours, countyRoads, countySeats, countyWalkLinks } from '../src/sim/countyroads';
+import { countyNeighbours, countyRoads, countySeats, countyWalkLinks, spotWay } from '../src/sim/countyroads';
+import { netRoute, nodeNear, spotNet } from '../src/core/spotnet';
 import { straightCells, walkPlaces } from '../src/sim/roads';
 import { waysYear } from '../src/sim/ways';
 import { landCell } from '../src/sim/env';
@@ -565,5 +566,82 @@ describe('roads within and between counties (stage 6)', () => {
     expect(p1.cells.filter((k) => sim.way[k] === 2).length).toBeGreaterThan(0);
     expect(p2.cells.filter((k) => !p1.cells.includes(k)).every((k) => sim.way[k] < 2)).toBe(true);
     expect(log.some((t) => /Ford began a county cart track toward Woodend/.test(t))).toBe(true);
+  });
+});
+
+describe('the path network over the spots (step 3)', () => {
+  let env: Env;
+  let lib: Library;
+  beforeAll(() => {
+    lib = defaultLibrary();
+    env = buildEnv(computeClimate(surface, settings), lib, surface, pm);
+  }, 120000);
+
+  it('joins up each county’s spots, and every pair of neighbouring counties by their nearest spots', () => {
+    const net = spotNet(pm);
+    const cm = countiesOf(pm);
+    expect(net.x.length).toBe(cm.counties.reduce((n, c) => n + c.spots.length / 2, 0));
+    expect(spotNet(pm)).toBe(net);
+    for (const c of cm.counties) {
+      const m = c.spots.length / 2;
+      const f = net.first[c.index];
+      const reach = new Set([f]);
+      const stack = [f];
+      while (stack.length) {
+        const i = stack.pop()!;
+        for (const e of net.links[i]) {
+          const j = net.a[e] === i ? net.b[e] : net.a[e];
+          if (net.county[j] === c.index && !reach.has(j)) {
+            reach.add(j);
+            stack.push(j);
+          }
+        }
+      }
+      expect(reach.size).toBe(m);
+    }
+    const nb = countyNeighbours(pm);
+    const linked = new Set<string>();
+    for (let e = 0; e < net.a.length; e++) {
+      const [p, q] = [net.county[net.a[e]], net.county[net.b[e]]];
+      if (p !== q) linked.add(`${Math.min(p, q)},${Math.max(p, q)}`);
+    }
+    nb.forEach((set, c) => { for (const o of set) expect(linked.has(`${Math.min(c, o)},${Math.max(c, o)}`)).toBe(true); });
+    // Not every spot to every other: a few links each.
+    expect(net.a.length / net.x.length).toBeLessThan(3);
+  });
+
+  it('routes over the network not much further than straight there', () => {
+    const net = spotNet(pm);
+    const cm = countiesOf(pm);
+    const mid = cm.counties.filter((c) => Math.hypot(c.x - 1500, c.y - 1000) < 400);
+    let tried = 0;
+    for (let k = 0; k + 7 < mid.length && tried < 12; k += 7, tried++) {
+      const a = net.first[mid[k].index];
+      const b = net.first[mid[k + 7].index];
+      const route = netRoute(net, a, b)!;
+      expect(route).not.toBeNull();
+      const len = route.reduce((n, e) => n + net.len[e], 0);
+      const straight = Math.hypot(net.x[a] - net.x[b], net.y[a] - net.y[b]);
+      expect(len).toBeLessThan(straight * 1.6 + 30);
+    }
+    expect(tried).toBeGreaterThan(3);
+    expect(nodeNear(pm, net, net.x[5] + 0.1, net.y[5])).toBe(5);
+  });
+
+  it('gives the way between two places as climate points over the network, from one to the other', () => {
+    const net = spotNet(pm);
+    const cm = countiesOf(pm);
+    const [c1, c2] = cm.counties.filter((c) => Math.hypot(c.x - 1500, c.y - 1000) < 400).slice(0, 40).filter((_, i) => i === 0 || i === 39);
+    const sim = newSim(env, 4);
+    const cells = spotWay(sim, env, c1.spots[0], c1.spots[1], c2.spots[0], c2.spots[1])!;
+    expect(cells.length).toBeGreaterThan(2);
+    expect(cells[0]).toBe(landCell(env, c1.spots[0], c1.spots[1]));
+    expect(cells[cells.length - 1]).toBe(landCell(env, c2.spots[0], c2.spots[1]));
+    // Unbroken: each point next to the last (within a step or so).
+    for (let i = 1; i < cells.length; i++) {
+      const [a, b] = [cells[i - 1], cells[i]];
+      expect(Math.hypot((a % env.w) - (b % env.w), Math.floor(a / env.w) - Math.floor(b / env.w))).toBeLessThanOrEqual(1.5);
+    }
+    void net;
   });
 });

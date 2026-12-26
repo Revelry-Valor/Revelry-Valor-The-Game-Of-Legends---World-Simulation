@@ -1,4 +1,5 @@
 import { countiesOf, countyAt } from '../core/counties';
+import { spotNet } from '../core/spotnet';
 import type { Climate } from '../core/climate';
 import { REGION_KINDS } from '../core/geography';
 import { generateProvinces, provinceIndexAt, sizesOf, type ProvinceSizes, PROVINCE_DEFAULTS, PROVINCE_SIZE_MI, smallestProvinceMi, type ProvinceMap, type SavedProvinces } from '../core/provinces';
@@ -69,6 +70,9 @@ export function createProvinces(d: ProvincesDeps): Provinces {
   /** Borders between the counties of a province (counties.ts), drawn thinner once zoomed in. */
   let countyLines: Path2D | null = null;
   let countySpots: number[] = [];
+  /** The path network over the spots (spotnet.ts): its links, and those crossing a big river. */
+  let netLines: Path2D | null = null;
+  let netCrossings: Path2D | null = null;
   /** Each spot's water ('' none; counties.ts). */
   let countySpotWater: string[] = [];
   let seaLines: Path2D | null = null;
@@ -170,6 +174,16 @@ export function createProvinces(d: ProvincesDeps): Provinces {
       for (let i = 2; i < b.length; i += 2) countyLines.lineTo(b[i], b[i + 1]);
     }
     countySpots = cm.counties.flatMap((c) => c.spots);
+    {
+      const net = spotNet(m);
+      netLines = new Path2D();
+      netCrossings = new Path2D();
+      for (let e = 0; e < net.a.length; e++) {
+        const t = net.crossing[e] ? netCrossings : netLines;
+        t.moveTo(net.x[net.a[e]], net.y[net.a[e]]);
+        t.lineTo(net.x[net.b[e]], net.y[net.b[e]]);
+      }
+    }
     countySpotWater = cm.counties.flatMap((c) => c.spotWater);
     seaLines = new Path2D();
     coastLines = new Path2D();
@@ -415,6 +429,18 @@ export function createProvinces(d: ProvincesDeps): Provinces {
           g.stroke(countyLines);
           g.restore();
           if (scale > 0.5) {
+            // The path network every way runs along (crossings of a big river in blue).
+            g.save();
+            g.lineWidth = px * 0.7;
+            if (netLines) {
+              g.strokeStyle = 'rgba(92,62,30,0.45)';
+              g.stroke(netLines);
+            }
+            if (netCrossings) {
+              g.strokeStyle = 'rgba(24,82,150,0.75)';
+              g.stroke(netCrossings);
+            }
+            g.restore();
             for (let i = 0; i < countySpots.length; i += 2) {
               // Spots by water (ports, bridges) in blue; the rest dark.
               g.fillStyle = countySpotWater[i / 2] ? 'rgba(24,82,150,0.8)' : 'rgba(36,28,20,0.45)';

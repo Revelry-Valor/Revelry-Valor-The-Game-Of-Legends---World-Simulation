@@ -352,7 +352,7 @@ const pathCache = new WeakMap<SimState, Map<string, { ax: number; ay: number; bx
  * together the wear adds up, so trails form along the busiest. Longer paths (settlement to
  * settlement) follow the easiest way over the land; short ones run straight. Returns the paths.
  */
-export function villagePaths(sim: SimState, env: Env, range: number, wear: number, cellAt: (x: number, y: number) => number, dist: (ax: number, ay: number, bx: number, by: number) => number, links?: (places: WalkPlace[]) => [number, number][]): WalkPath[] {
+export function villagePaths(sim: SimState, env: Env, range: number, wear: number, cellAt: (x: number, y: number) => number, dist: (ax: number, ay: number, bx: number, by: number) => number, links?: (places: WalkPlace[]) => [number, number][], way?: (a: WalkPlace, b: WalkPlace) => number[] | null): WalkPath[] {
   const places = walkPlaces(sim);
   let cache = pathCache.get(sim);
   if (!cache) pathCache.set(sim, (cache = new Map()));
@@ -366,8 +366,9 @@ export function villagePaths(sim: SimState, env: Env, range: number, wear: numbe
     used.add(key);
     let hit = cache.get(key);
     if (!hit || hit.ax !== a.x || hit.ay !== a.y || hit.bx !== b.x || hit.by !== b.y) {
-      let cells: number[] = [];
-      if (dist(a.x, a.y, b.x, b.y) > env.step * 1.5) {
+      // Over the spot network where there is one (countyroads.ts `spotWay`).
+      let cells: number[] = way?.(a, b) ?? [];
+      if (!cells.length && dist(a.x, a.y, b.x, b.y) > env.step * 1.5) {
         const ka = cellAt(a.x, a.y);
         const kb = cellAt(b.x, b.y);
         cells = (ka >= 0 && kb >= 0 ? findWay(sim, env, ka, kb)?.cells : null) ?? [];

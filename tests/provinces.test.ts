@@ -7,6 +7,7 @@ import { fineGeography, sampleGround } from '../src/core/finegeo';
 import { generateProvinces, provinceIndexAt, type ProvinceCache, type ProvinceMap } from '../src/core/provinces';
 import { riverNetwork } from '../src/core/water';
 import { countiesOf } from '../src/core/counties';
+import { spotNet } from '../src/core/spotnet';
 import { createWorld } from '../src/core/world';
 import * as terrain from '../src/core/terrain';
 import { parseWorld } from '../src/core/storage';
@@ -403,6 +404,11 @@ describe('provinces', () => {
         expect(best).toBeLessThan(px * 0.7);
         expect(pm.provinces[provinceIndexAt(pm, x, y)].kind).not.toBe('river');
       });
+    // The spot network crosses the river (where a bridge may stand), mostly from bank to bank.
+    const net = spotNet(pm);
+    const crossings = [...net.crossing.keys()].filter((e) => net.crossing[e]);
+    expect(crossings.length).toBeGreaterThan(2);
+    expect(crossings.filter((e) => net.water[net.a[e]] === 'river' && net.water[net.b[e]] === 'river').length).toBeGreaterThan(crossings.length / 2);
     // Updated, each keeps its id.
     const again = generateProvinces(surface, settings, cl, { sizeMi: SIZE_MI, seaFactor: 3, saved: pm.saved });
     expect(again.provinces.filter((p) => p.kind === 'river').map((p) => p.id)).toEqual(rivers.map(([p]) => p.id));

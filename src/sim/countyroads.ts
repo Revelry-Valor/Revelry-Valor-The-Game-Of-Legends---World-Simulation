@@ -1,6 +1,7 @@
-import { countiesOf, countyAt, type CountyMap } from '../core/counties';
-import type { ProvinceMap } from '../core/provinces';
-import type { Env } from './env';
+import { countyAt } from '../core/counties';
+import { countyNeighbours, netRoute, nodeNear, spotNet, type SpotNet } from '../core/spotnet';
+import { landCell, type Env } from './env';
+import { findWay, straightCells } from './roads';
 import { countyKey } from './ledger';
 import type { WalkPlace } from './roads';
 import type { Settlement, SimState } from './state';
@@ -20,28 +21,51 @@ import type { Settlement, SimState } from './state';
 export const TO_SEAT_KM = 60;
 export const SEAT_TO_SEAT_KM = 100;
 
-/** Counties that share a border, by county (worked out once for each county map). */
-const neighbourCache = new WeakMap<CountyMap, Set<number>[]>();
-export function countyNeighbours(pm: ProvinceMap): Set<number>[] {
-  const cm = countiesOf(pm);
-  let out = neighbourCache.get(cm);
-  if (out) return out;
-  out = cm.counties.map(() => new Set<number>());
-  const { w, h } = pm.grid;
-  const L = cm.label;
-  for (let j = 0; j < h; j++)
-    for (let i = 0; i < w; i++) {
-      const a = L[j * w + i];
-      if (a < 0) continue;
-      const right = i + 1 < w ? L[j * w + i + 1] : pm.wrapKm ? L[j * w] : -1;
-      const down = j + 1 < h ? L[(j + 1) * w + i] : -1;
-      for (const b of [right, down])
-        if (b >= 0 && b !== a) {
-          out[a].add(b);
-          out[b].add(a);
-        }
-    }
-  neighbourCache.set(cm, out);
+export { countyNeighbours };
+
+/** Each link's way over the land (climate points), worked out once and kept (the network never changes). */
+const edgeWays = new WeakMap<Env, Map<number, number[]>>();
+/** The points a link of the spot network runs over: straight for a short link, over the easiest ground for a long one. */
+export function edgeWay(sim: SimState, env: Env, net: SpotNet, e: number): number[] {
+  let m = edgeWays.get(env);
+  if (!m) edgeWays.set(env, (m = new Map()));
+  const hit = m.get(e);
+  if (hit) return hit;
+  const [a, b] = [net.a[e], net.b[e]];
+  const cellAt = (x: number, y: number) => landCell(env, x, y);
+  let cells: number[] = [];
+  if (net.len[e] > env.step * 3) cells = findWay(sim, env, cellAt(net.x[a], net.y[a]), cellAt(net.x[b], net.y[b]))?.cells ?? [];
+  if (!cells.length) cells = straightCells(env, net.x[a], net.y[a], net.x[b], net.y[b], cellAt);
+  m.set(e, cells);
+  return cells;
+}
+
+/**
+ * The way between two places over the spot network (REDESIGN.md, "Rivers, counties, spots, paths
+ * and traders", step 3): from the spot nearest the one to the spot nearest the other, link by link,
+ * as climate points from the first place to the second. Null without a province map, or where no
+ * link joins them.
+ */
+export function spotWay(sim: SimState, env: Env, ax: number, ay: number, bx: number, by: number): number[] | null {
+  const pm = env.pmap;
+  if (!pm) return null;
+  const net = spotNet(pm);
+  const na = nodeNear(pm, net, ax, ay, countyAt(pm, ax, ay));
+  const nb = nodeNear(pm, net, bx, by, countyAt(pm, bx, by));
+  const route = netRoute(net, na, nb);
+  if (!route) return null;
+  const out: number[] = [];
+  const add = (cells: number[]) => {
+    for (const k of cells) if (k >= 0 && out[out.length - 1] !== k) out.push(k);
+  };
+  add([landCell(env, ax, ay)]);
+  let at = na;
+  for (const e of route) {
+    const cells = edgeWay(sim, env, net, e);
+    add(net.a[e] === at ? cells : [...cells].reverse());
+    at = net.a[e] === at ? net.b[e] : net.a[e];
+  }
+  add([landCell(env, bx, by)]);
   return out;
 }
 
