@@ -76,7 +76,8 @@ export interface PackedSim {
   provLock?: SimState['provLock'];
   provCap?: SimState['provCap'];
   ledger?: SimState['ledger'];
-  links?: SimState['links'];
+  tradeRoutes?: SimState['tradeRoutes'];
+  traders?: SimState['traders'];
   lords?: SimState['lords'];
   titles?: SimState['titles'];
 }
@@ -131,7 +132,8 @@ export function packSim(sim: SimState, env: Env | null): PackedSim {
     ...(sim.provLock && Object.keys(sim.provLock).length ? { provLock: sim.provLock } : {}),
     ...(sim.provCap && Object.keys(sim.provCap).length ? { provCap: sim.provCap } : {}),
     ...(sim.ledger && Object.keys(sim.ledger).length ? { ledger: sim.ledger } : {}),
-    ...(sim.links?.length ? { links: sim.links } : {}),
+    ...(sim.tradeRoutes?.length ? { tradeRoutes: sim.tradeRoutes } : {}),
+    ...(sim.traders?.length ? { traders: sim.traders } : {}),
     ...(sim.lords?.length ? { lords: sim.lords } : {}),
     ...(sim.titles && Object.keys(sim.titles).length ? { titles: sim.titles } : {}),
     ...(sim.country ? { country: Object.fromEntries(Object.entries(sim.country).map(([k, ps]) => [k, ps.map((q) => ({ ...q, n: Math.round(q.n * 10) / 10 }))])) } : {}),
@@ -294,7 +296,8 @@ export function unpackSim(p: PackedSim, env: Env): SimState | null {
     ...(p.provLock && typeof p.provLock === 'object' ? { provLock: p.provLock } : {}),
     ...(p.provCap && typeof p.provCap === 'object' ? { provCap: p.provCap } : {}),
     ...(p.ledger && typeof p.ledger === 'object' ? { ledger: p.ledger } : {}),
-    ...(Array.isArray(p.links) ? { links: p.links } : {}),
+    ...(Array.isArray(p.tradeRoutes) ? { tradeRoutes: p.tradeRoutes } : {}),
+    ...(Array.isArray(p.traders) ? { traders: p.traders } : {}),
     ...(Array.isArray(p.lords) ? { lords: p.lords } : {}),
     ...(p.titles && typeof p.titles === 'object' ? { titles: p.titles } : {}),
     events: Array.isArray(p.events) ? p.events : [],

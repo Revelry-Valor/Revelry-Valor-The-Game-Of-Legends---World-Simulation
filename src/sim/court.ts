@@ -481,9 +481,23 @@ export function payWorks(sim: SimState, env: Env, st: Settlement, taken: Map<Set
     if (q.economy) q.economy.wealth = (q.economy.wealth ?? 0) + w;
     worth += w;
   }
-  const t = sim.titles?.[`c:${countyKey(env, countyAt(env.pmap, st.x, st.y))}`];
+  const ci = countyAt(env.pmap, st.x, st.y);
+  const t = ci >= 0 ? sim.titles?.[`c:${countyKey(env, ci)}`] : undefined;
   const realm = sim.clans.find((q) => q.id === (t?.clan ?? st.clan))?.realm;
   const lord = !royal && t && t.holder >= 0 ? sim.lords?.find((l) => l.id === t.holder) : undefined;
   if (lord) [lord.wealth, lord.spent] = [lord.wealth - worth, (lord.spent ?? 0) + worth];
   else if (realm && (royal || t)) [realm.treasury, realm.spent] = [(realm.treasury ?? 0) - worth, (realm.spent ?? 0) + worth];
+}
+
+/** A toll taken at a market of the realm (traders.ts): it goes to the lord of the market's county, or the crown. */
+export function payToll(sim: SimState, env: Env, st: Settlement, worth: number): void {
+  if (!env.pmap || worth <= 0) return;
+  const ci = countyAt(env.pmap, st.x, st.y);
+  const t = ci >= 0 ? sim.titles?.[`c:${countyKey(env, ci)}`] : undefined;
+  const lord = t && t.holder >= 0 ? sim.lords?.find((l) => l.id === t.holder) : undefined;
+  if (lord) lord.wealth += worth;
+  else {
+    const r = sim.clans.find((q) => q.id === (t?.clan ?? st.clan))?.realm;
+    if (r) r.treasury = (r.treasury ?? 0) + worth;
+  }
 }

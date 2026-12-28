@@ -20,7 +20,8 @@ import { attraction, hardBirths, hardDeaths, type Wants } from './attraction';
 import { adaptYear } from './adapt';
 import { economyMonth, forgetReach, ledgerMonth, newEconomy } from './economy';
 import { countyQuarter, countyTowns, dealsMonth } from './ledger';
-import { baseWorth, caravansDay, linksYear, tradeMonth, type TradeContext } from './trade';
+import { baseWorth, caravansDay, marketsOf, tradeMonth, type TradeContext } from './trade';
+import { tradersMonth, tradersQuarter } from './traders';
 import { courtYear, payWorks } from './court';
 import { countyRoads, countyWalkLinks, spotWay } from './countyroads';
 import { keepEvents, tagEvent } from './chronicle';
@@ -953,6 +954,7 @@ function tradeContext(sim: SimState, env: Env, lib: Library, info: Info): TradeC
     cellAt: (x, y) => cellOf(env, x, y),
     rand: () => rand(sim),
     log: (text, x, y) => log(sim, text, x, y),
+    name: (cultureId) => makeName(sim, lib, cultureId),
   };
 }
 
@@ -1390,8 +1392,12 @@ function monthly(sim: SimState, env: Env, lib: Library, info: Info): void {
   densityMonth({ sim, env, left, race: (id) => densityRace(sim, env, lib, info, id), boost, crowded: (race, p, surplus) => crowded.push({ race, p, surplus }), closed });
   breakOffTribes(sim, env, lib, crowded);
   sim.grudges = sim.grudges.filter((g) => g.until > sim.day);
-  // Markets and caravans (trade.ts).
-  tradeMonth(tradeContext(sim, env, lib, info));
+  // Markets and caravans (trade.ts): with counties, the sky's and the deep's caravans only; the
+  // surface trades by its trade roads' traders, who plan their rounds each quarter (traders.ts).
+  const tc = tradeContext(sim, env, lib, info);
+  tradeMonth(tc);
+  if (env.pmap && sim.day % (DAYS_PER_MONTH * 3) === 0) tradersQuarter(tc);
+  tradersMonth(tc);
 
   // The starved and the slain: tiny remnants join kin nearby, or are lost.
   for (const t of [...sim.tribes]) {
@@ -1455,8 +1461,8 @@ function hostility(sim: SimState, lib: Library, t: Tribe, e: { species: string; 
 }
 
 function yearly(sim: SimState, env: Env, lib: Library, info: Info): void {
-  // The standing trades between counties reviewed, and each county's market on the road.
-  linksYear(tradeContext(sim, env, lib, info));
+  // Each county's market on the road looked at again (trade.ts).
+  marketsOf(tradeContext(sim, env, lib, info), true);
   for (const t of [...sim.tribes]) {
     const ri = info(t);
     if (!ri) continue;

@@ -29,7 +29,7 @@ import { snapshotAt } from '../sim/history';
 import { openTimeline } from './timeline';
 import { langName, languageOf, speakers, speechOf } from '../sim/languages';
 import { bundleOf, familyName, levelOf, similarity, TRAITS, treeNearness } from '../sim/traits';
-import type { Army, Battle, Clan, LiveCulture, LiveFaith, LiveLanguage, RealmRelation, War } from '../sim/state';
+import type { Army, Battle, Clan, LiveCulture, LiveFaith, LiveLanguage, RealmRelation, TradeRoute, War } from '../sim/state';
 import { paintCountry, sharesOf, type Pop } from '../sim/pops';
 import { kindName, total, UNIT_KINDS } from '../sim/battle';
 import { govOf, preferredGov, realmName, rulerTitle } from '../sim/nations';
@@ -37,6 +37,7 @@ import { chainOf, lordTitle, NATURES, RATE_MAX, RATE_MIN, setLord, titleName, to
 import { chronicle, countyStory, lordStory, settlementStory } from '../sim/chronicle';
 import { openChronicle, type ChronicleFocus } from './chronicle';
 import { countyWalkLinks } from '../sim/countyroads';
+import { capacityOf, routeFlows, traderWhere } from '../sim/traders';
 import { opinionText, opinionWord, PACT_NAMES, relationOf } from '../sim/politics';
 import { faithColour, faithOf, ORGANIZATION_WORDS, realmFaith } from '../sim/faith';
 import { activeWars, overlordOf, REASON_WORDS, sideOf, tributariesOf, tributeLordOf, TRIBUTE_CRUSHING, vassalsOf, WALL_NAMES, wallLevel, warOutlook, type WarContext } from '../sim/wars';
@@ -269,6 +270,8 @@ export function createPeoples(d: PeoplesDeps): Peoples {
   /** A lord whose story is open in their realm's court list. */
   let openLord: number | null = null;
   let selectedBattle: number | null = null;
+  /** A trade road whose card is open (traders.ts). */
+  let selectedRoute: number | null = null;
   let mode: 'select' | 'add' = 'select';
   let addRace = '';
   let addWhat: 'tribe' | 'dawn' | 'people' | 'lock' | 'cap' | 'culture' | 'faith' | 'language' = 'tribe';
@@ -1321,6 +1324,19 @@ export function createPeoples(d: PeoplesDeps): Peoples {
             g.fillRect(sx - 3.5, sy - 3.5, 7, 7);
             g.strokeRect(sx - 3.5, sy - 3.5, 7, 7);
           }
+          // Traders where their timetables put them (traders.ts).
+          const roadsById = new Map((s.tradeRoutes ?? []).map((r) => [r.id, r]));
+          for (const t of s.traders ?? []) {
+            const r = roadsById.get(t.route);
+            if (!r) continue;
+            const { k } = traderWhere(s, r, t);
+            const [sx, sy] = at(e.x0 + (k % e.w) * e.step, e.y0 + Math.floor(k / e.w) * e.step, c);
+            g.fillStyle = t.route === selectedRoute ? '#f2c94c' : '#c8913c';
+            g.strokeStyle = '#2a1a08';
+            g.lineWidth = 1.5;
+            g.fillRect(sx - 3.5, sy - 3.5, 7, 7);
+            g.strokeRect(sx - 3.5, sy - 3.5, 7, 7);
+          }
         }
         // Walking paths between villages and towns (roads.ts), beneath them, once zoomed in.
         if (scale >= 1.2) {
@@ -1524,6 +1540,22 @@ export function createPeoples(d: PeoplesDeps): Peoples {
           render();
           document.querySelector('.battle-report')?.scrollIntoView({ block: 'nearest' });
           return true;
+        }
+        // A trade road (where they are shown): its card.
+        if (showTrade && env) {
+          let best: TradeRoute | null = null;
+          let bd = pk * 6;
+          for (const r of s.tradeRoutes ?? [])
+            for (const q of r.path) {
+              const dd = Math.hypot(env.x0 + (q % env.w) * env.step - x, env.y0 + Math.floor(q / env.w) * env.step - y);
+              if (dd < bd) [bd, best] = [dd, r];
+            }
+          if (best) {
+            selectedRoute = best.id;
+            render();
+            document.querySelector('.route-card')?.scrollIntoView({ block: 'nearest' });
+            return true;
+          }
         }
         // A realm's land: select the realm (the map still pans).
         const k = cellOf(x, y);
@@ -1751,10 +1783,11 @@ export function createPeoples(d: PeoplesDeps): Peoples {
               if (book && gate) {
                 const name = (id: number) => s.settlements.find((q) => q.id === id)?.name ?? '?';
                 const goods = (l: string[]) => l.map((id) => resInfoOf(env!, id)?.name.toLowerCase() ?? id).join(' and ') || 'whatever it can get';
-                const links = (s.links ?? []).filter((l) => l.a === gate.id || l.b === gate.id);
+                const roads = (s.tradeRoutes ?? []).filter((r) => r.stops.includes(gate.id));
                 out.push({ label: 'County market', value: `${gate.name} on the road; ${book.deals.length} deal${book.deals.length === 1 ? '' : 's'} standing, ${Math.round(book.wealth).toLocaleString()} taken in fees` });
-                const what = (l: { out: string[]; back: string[] }) => (l.out.length || l.back.length ? `${goods(l.out)} for ${goods(l.back)}` : 'its goods to be chosen afresh');
-                if (links.length) out.push({ label: 'Standing trades', value: links.slice(0, 4).map((l) => `${l.a === gate.id ? 'to' : 'from'} ${name(l.a === gate.id ? l.b : l.a)}: ${what(l)}`).join('; ') + (links.length > 4 ? `; and ${links.length - 4} more` : '') });
+                if (roads.length) out.push({ label: 'Trade roads', value: roads.slice(0, 4).map((r) => `${r.name} (${r.stops.length} stops, ${(s.traders ?? []).filter((t) => t.route === r.id).length} traders)`).join('; ') + (roads.length > 4 ? `; and ${roads.length - 4} more` : '') });
+                void name;
+                void goods;
               }
             }
           }
@@ -2234,6 +2267,68 @@ export function createPeoples(d: PeoplesDeps): Peoples {
       might: (race, culture) => (raceInfo(L, race, culture, s.cultures)?.might ?? 1) * cultureFx(s, culture).fight,
       speed: (race, culture) => (raceInfo(L, race, culture, s.cultures)?.speed ?? 15) * 0.9,
     };
+  };
+  /**
+   * A trade road's card (traders.ts): its treaties, its stops (each with the goods coming in and
+   * going out a month and the traders there now, and the other roads that meet there), and its
+   * traders (their house and home, people, beasts and wagons, what they carry, wealth and round).
+   */
+  const routeCard = (r: TradeRoute): HTMLElement => {
+    const s = sim!;
+    const e = env!;
+    const byId = new Map(s.settlements.map((q) => [q.id, q]));
+    const traders = (s.traders ?? []).filter((t) => t.route === r.id);
+    const flows = routeFlows(s, r);
+    const where = new Map(traders.map((t) => [t.id, traderWhere(s, r, t)]));
+    const goods = (o: Record<string, number>) => Object.entries(o).filter(([, v]) => v >= 0.05).sort((a, b) => b[1] - a[1]).map(([g, v]) => `${resInfoOf(e, g)?.name.toLowerCase() ?? g} ${v >= 10 ? Math.round(v) : v.toFixed(1)}`).join(', ');
+    const name = (id: number) => byId.get(id)?.name ?? 'a place now gone';
+    // Treaties between the realms along it.
+    const clans = [...new Set(r.stops.map((id) => byId.get(id)?.clan).filter((q): q is number => q !== undefined))];
+    const treaties: string[] = [];
+    for (let i = 0; i < clans.length; i++)
+      for (let j = i + 1; j < clans.length; j++) {
+        const rel = relationOf(s, clans[i], clans[j]);
+        if (!rel) continue;
+        const [a, b] = [clanOf(clans[i]), clanOf(clans[j])];
+        if (!a || !b) continue;
+        const kinds = rel.pacts.map((p) => p.kind);
+        if (rel.embargo) treaties.push(`${realmName(lib(), a)} and ${realmName(lib(), b)}: an embargo (no trade between them)`);
+        if (kinds.length) treaties.push(`${realmName(lib(), a)} and ${realmName(lib(), b)}: ${kinds.map((k) => (k === 'trade' ? 'a trade treaty (tolls halved)' : `a ${k} pact`)).join(', ')}`);
+      }
+    const close = h('button', { type: 'button', class: 'ghost small', onclick: () => { selectedRoute = null; render(); d.redraw(); } }, 'Close');
+    return h('div', { class: 'tribe-card small route-card' },
+      h('div', {}, h('strong', {}, r.name.charAt(0).toUpperCase() + r.name.slice(1)), h('span', { class: 'muted' }, ` · since year ${yearOf(r.since)} · ${Math.round((r.km[r.km.length - 1] ?? 0) * 0.621)} miles · ${r.stops.length} stops`)),
+      h('div', { class: 'muted' }, clans.length > 1 ? (treaties.length ? `Treaties: ${treaties.join('; ')}.` : 'No treaties between the realms along it: a market of another realm takes a toll of a twentieth.') : 'Within one realm: no tolls.'),
+      h('div', { class: 'econ-head' }, 'Stops'),
+      h('ul', { class: 'econ-list' }, ...r.stops.map((id) => {
+        const st = byId.get(id);
+        const f = flows.get(id) ?? { in: {}, out: {} };
+        const here = traders.filter((t) => where.get(t.id)?.at === id);
+        const others = (s.tradeRoutes ?? []).filter((q) => q.id !== r.id && q.stops.includes(id));
+        const clan = st ? clanOf(st.clan) : undefined;
+        return h('li', { class: 'route-stop' },
+          h('div', {}, h('span', { class: 'link', onclick: () => { if (st) { selected = st.id; selectedRealm = null; render(); d.redraw(); } } }, name(id)), clan ? h('span', { class: 'muted' }, ` · ${realmName(lib(), clan)}`) : null),
+          goods(f.in) ? h('div', { class: 'muted' }, `In a month: ${goods(f.in)}`) : null,
+          goods(f.out) ? h('div', { class: 'muted' }, `Out a month: ${goods(f.out)}`) : null,
+          here.length ? h('div', {}, `Here now: ${here.map((t) => `the ${t.house} traders`).join(', ')}`) : null,
+          others.length ? h('div', {}, h('span', { class: 'muted' }, 'Also on: '), ...others.flatMap((q, i) => [i ? ', ' : '', h('span', { class: 'link', onclick: () => { selectedRoute = q.id; render(); d.redraw(); } }, q.name)])) : null,
+        );
+      })),
+      h('div', { class: 'econ-head' }, `Traders (${traders.length})`),
+      traders.length
+        ? h('ul', { class: 'econ-list' }, ...traders.map((t) => {
+            const w = where.get(t.id);
+            const turn = t.turn !== undefined ? name(r.stops[t.turn]) : '';
+            return h('li', { class: 'route-stop' },
+              h('div', {}, h('b', {}, `The ${t.house} traders`), h('span', { class: 'muted' }, ` of ${name(t.home)}, since year ${yearOf(t.since)}`)),
+              h('div', { class: 'muted' }, `${t.porters} porters, ${t.animals} pack animals${t.wagons ? ', wagons' : ''}: they carry ${Math.round(capacityOf(t))} loads. Worth ${Math.round(t.wealth).toLocaleString()}.`),
+              t.legs.length ? h('div', { class: 'muted' }, `A round of ${t.round} days out to ${turn} and back: ${goods(t.legs[0].buy) || 'nothing'} out${t.legs.length > 1 && t.legs[t.legs.length - 1].stop === t.home ? `, ${goods(t.legs[t.legs.length - 1].sell)} back` : ''} (each trip).`) : h('div', { class: 'muted' }, 'Nothing pays on the road this quarter.'),
+              h('div', {}, w?.at !== null && w?.at !== undefined ? `Now at ${name(w.at)}.` : 'Now on the road.'),
+            );
+          }))
+        : h('div', { class: 'muted' }, 'No traders on it now: it is let go after a year without.'),
+      close,
+    );
   };
   /** A battle's report: the sides by kind of fighter, their heroes, each phase, and how it ended (once the fighting is over). */
   const battleReport = (b: Battle): HTMLElement => {
@@ -2852,6 +2947,8 @@ export function createPeoples(d: PeoplesDeps): Peoples {
     const wars = [...activeWars(s), ...(s.wars ?? []).filter((w) => w.ended !== undefined).slice(-6).reverse()];
     const openBattle = (s.battles ?? []).find((b) => b.id === selectedBattle);
     if (openBattle) parts.push(h('h3', {}, 'Battle report'), battleReport(openBattle));
+    const openRoute = (s.tradeRoutes ?? []).find((r) => r.id === selectedRoute);
+    if (openRoute) parts.push(h('h3', {}, 'Trade road'), routeCard(openRoute));
     if (s.started && (s.rifts ?? []).length) parts.push(
       h('h3', {}, 'Rifts'),
       h('p', { class: 'muted small' }, 'Rifts open where mana runs dense and nothing draws on it, where corruption runs high, and now and then anywhere; short-lived ones close in a few years. The realm holding the land works them (an encampment, soldiers, or parties) for goods rare or not found in the mortal plane; a rift left alone grows toward breaking. On the map: violet eyes, ringed gold (encampment), red (soldiers), blue (parties) or dark (left alone); dashed while short-lived; a blue drop where fresh water wells up.'),
@@ -2889,8 +2986,9 @@ export function createPeoples(d: PeoplesDeps): Peoples {
     }
 
     // Trade, the world over.
-    if (s.started && (s.routes.length || s.caravans.length)) {
+    if (s.started && (s.routes.length || s.caravans.length || s.tradeRoutes?.length)) {
       const top = [...s.routes].sort((a, b) => b.trips - a.trips).slice(0, 6);
+      const roads = [...(s.tradeRoutes ?? [])].sort((a, b) => b.worth - a.worth).slice(0, 8);
       const nm = (id: number) => s.settlements.find((q) => q.id === id)?.name ?? '?';
       // Goods whose price differs most between markets: what trade moves.
       const live = s.settlements.filter((q) => !q.ruined && q.economy?.prices);
@@ -2908,9 +3006,11 @@ export function createPeoples(d: PeoplesDeps): Peoples {
       const fmt = (v: number) => (v >= 10 ? Math.round(v).toLocaleString() : v.toFixed(1));
       parts.push(
         h('h3', {}, 'Trade'),
-        h('p', { class: 'small' }, `${s.caravans.length} caravan${s.caravans.length === 1 ? '' : 's'} on the road; ${s.routes.length} trade route${s.routes.length === 1 ? '' : 's'}. Caravans go up to about 25 days' walk; both sides must gain (barter).`),
-        top.length ? h('div', { class: 'small econ-head' }, 'Busiest routes') : null,
-        top.length ? h('ul', { class: 'econ-list small' }, ...top.map((r) => h('li', {}, h('span', {}, `${nm(r.a)} ↔ ${nm(r.b)}`), h('span', { class: 'num' }, `${r.trips} trips`)))) : null,
+        h('p', { class: 'small' }, `${(s.tradeRoutes ?? []).length} trade road${(s.tradeRoutes ?? []).length === 1 ? '' : 's'} with ${(s.traders ?? []).length} trader${(s.traders ?? []).length === 1 ? '' : 's'}${s.caravans.length ? `; ${s.caravans.length} caravan${s.caravans.length === 1 ? '' : 's'} of the sky and the deep on the way` : ''}. Traders go up to about 25 days out and back, buying what home can spare and selling it where it is dearer; click a road on the map for its card.`),
+        roads.length ? h('div', { class: 'small econ-head' }, 'Trade roads') : null,
+        roads.length ? h('ul', { class: 'econ-list small' }, ...roads.map((r) => h('li', { class: 'clickable', onclick: () => { selectedRoute = r.id; render(); document.querySelector('.route-card')?.scrollIntoView({ block: 'nearest' }); } }, h('span', {}, r.name.charAt(0).toUpperCase() + r.name.slice(1)), h('span', { class: 'num' }, `${(s.traders ?? []).filter((t) => t.route === r.id).length} traders`)))) : null,
+        !roads.length && top.length ? h('div', { class: 'small econ-head' }, 'Busiest routes') : null,
+        !roads.length && top.length ? h('ul', { class: 'econ-list small' }, ...top.map((r) => h('li', {}, h('span', {}, `${nm(r.a)} ↔ ${nm(r.b)}`), h('span', { class: 'num' }, `${Math.round(r.trips)} trips`)))) : null,
         goods.length ? h('div', { class: 'small econ-head' }, 'Prices across the markets') : null,
         goods.length
           ? h('table', { class: 'clan-table small' }, h('thead', {}, h('tr', {}, h('th', {}, 'Good'), h('th', {}, 'Cheapest'), h('th', {}, 'Dearest'))),
@@ -3007,6 +3107,9 @@ export function createPeoples(d: PeoplesDeps): Peoples {
               })()
             : null,
           !st.ruined && !st.layer ? holdersLine(st) : null,
+          !st.ruined && (s.tradeRoutes ?? []).some((r) => r.stops.includes(st.id))
+            ? h('div', {}, h('span', { class: 'muted' }, 'On the trade roads: '), ...(s.tradeRoutes ?? []).filter((r) => r.stops.includes(st.id)).flatMap((r, i) => [i ? ', ' : '', h('span', { class: 'link', onclick: () => { selectedRoute = r.id; selected = null; render(); d.redraw(); } }, r.name)]))
+            : null,
           !st.ruined && st.prince ? h('div', {}, `Ruled for its realm by the high prince of the house of ${st.prince} (its old ruling line).`) : null,
           !st.ruined && st.claimedBy?.some((q) => clanOf(q)) ? h('div', { class: 'muted' }, `Claimed by ${st.claimedBy.map((q) => clanOf(q)).filter((q): q is Clan => !!q).map((q) => realmName(L, q)).join(', ')} (who once held it).`) : null,
           !st.ruined && s.started && st.loyalty !== undefined && clan?.realm?.capital !== st.id

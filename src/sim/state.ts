@@ -515,6 +515,52 @@ export interface Caravan {
   at?: number;
 }
 
+/** A trade road (traders.ts): its stops (county markets, settlement ids, in order), its way (climate points), where each stop is on it and how far along (km). */
+export interface TradeRoute {
+  id: number;
+  name: string;
+  stops: number[];
+  path: number[];
+  at: number[];
+  km: number[];
+  since: number;
+  /** Worth traded on it lately (fading each quarter). */
+  worth: number;
+  /** Since when it has had no traders. */
+  idleSince?: number;
+}
+
+/** A trader on a trade road (traders.ts): its house and home market, its people, beasts and wagons, its wealth, and its round. */
+export interface Trader {
+  id: number;
+  route: number;
+  home: number;
+  /** Which way along its road it goes out (+1 toward the last stop). */
+  dir: 1 | -1;
+  house: string;
+  porters: number;
+  animals: number;
+  wagons: boolean;
+  wealth: number;
+  /** Its round: each stop with what it buys and sells there a trip, and the day of the round it is there. */
+  legs: TraderLeg[];
+  /** Days a round takes, the day its rounds began, and the stop (index on its road) where it turns back. */
+  round: number;
+  start: number;
+  turn?: number;
+  since: number;
+  /** Quarters in a row it lost; this quarter's earnings; deals it could not make in full. */
+  fails: number;
+  earned?: number;
+  short?: number;
+}
+export interface TraderLeg {
+  stop: number;
+  day: number;
+  buy: Record<string, number>;
+  sell: Record<string, number>;
+}
+
 /** A trade route between two settlements: how often it is used and how much goes along it. */
 export interface Route {
   a: number;
@@ -793,8 +839,9 @@ export interface SimState {
   /** The court (court.ts): lords, and the titles of land they hold. */
   lords?: Lord[];
   titles?: Record<string, Title>;
-  /** Standing trades between counties' gates (ledger.ts `TradeLink`, trade.ts). */
-  links?: import('./ledger').TradeLink[];
+  /** Trade roads and their traders (traders.ts). */
+  tradeRoutes?: TradeRoute[];
+  traders?: Trader[];
   /** Provinces whose capacity the author has set (by province id): how many people, all races together, its land feeds. */
   provCap?: Record<string, number>;
   /** Each farmed province's village sites (by province id; rural.ts). */

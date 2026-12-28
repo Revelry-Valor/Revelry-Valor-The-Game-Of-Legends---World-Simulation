@@ -49,26 +49,6 @@ export interface CountyBook {
   gate?: number;
 }
 
-/**
- * A standing trade between two counties (stage 2): the gate of one sends its caravans to the gate of
- * the other, with the same goods out and back, trip after trip, until the yearly review ends or
- * changes it. Empty `out` or `back`: the goods are picked afresh on the next trip.
- */
-export interface TradeLink {
-  a: number;
-  b: number;
-  out: string[];
-  back: string[];
-  since: number;
-  /** This year: trips made, and sendings or barters that came to nothing. */
-  trips: number;
-  fails: number;
-  /** Reviews in a row it went unused (two, and it ends). */
-  idle?: number;
-  /** Announced (it stood its first year): its end will be news too. */
-  told?: boolean;
-}
-
 /** A county's key in the books: its province's id and its place among the province's counties. */
 export function countyKey(env: Env, county: number): string {
   if (!env.pmap) return '';

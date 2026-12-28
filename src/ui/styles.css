@@ -497,3 +497,4 @@ button.link { background: none; border: none; padding: 0 0.3rem 0 0; color: var(
 .chron-events li.clickable:hover { background: var(--bg); }
 .chron-kind { display: inline-block; min-width: 4.8rem; color: var(--muted, #777); font-size: 0.8em; font-weight: 400; }
 .story p { margin: 0 0 0.4rem; }
+.route-card .route-stop { display: block; }

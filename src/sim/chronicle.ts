@@ -162,7 +162,8 @@ export function settlementStory(sim: SimState, env: Env, lib: Library, st: Settl
     const deals = Object.values(sim.ledger ?? {}).flatMap((b) => b.deals);
     const buys = deals.filter((d) => d.to === st.id).map((d) => `${goodName(env, d.good)} from ${nameOf(sim, d.from)}`);
     const sells = deals.filter((d) => d.from === st.id).map((d) => `${goodName(env, d.good)} to ${nameOf(sim, d.to)}`);
-    const links = (sim.links ?? []).filter((l) => l.a === st.id || l.b === st.id);
+    const roads = (sim.tradeRoutes ?? []).filter((r) => r.stops.includes(st.id));
+    const mine = (sim.traders ?? []).filter((t) => t.home === st.id);
     const gateOf = Object.values(sim.ledger ?? {}).some((b) => b.gate === st.id);
     const trade = [
       goods.length ? `It lives most by ${list(goods)}.` : '',
@@ -170,7 +171,8 @@ export function settlementStory(sim: SimState, env: Env, lib: Library, st: Settl
       st.economy?.focus ? `Its county has it make ${goodName(env, st.economy.focus)}, which the county is short of.` : '',
       buys.length ? `It buys ${list(buys.slice(0, 3))}.` : '',
       sells.length ? `It sells ${list(sells.slice(0, 3))}.` : '',
-      gateOf ? `It is its county's market on the road${links.length ? `, with standing trades ${list(links.slice(0, 3).map((l) => `${l.a === st.id ? 'to' : 'from'} ${nameOf(sim, l.a === st.id ? l.b : l.a)}${l.out.length ? ` (${list(l.out.map((g) => goodName(env, g)))}${l.back.length ? ` for ${list(l.back.map((g) => goodName(env, g)))}` : ''})` : ''}`))}` : ''}.` : '',
+      gateOf ? `It is its county's market on the road${roads.length ? `, a stop on ${list(roads.slice(0, 3).map((r) => r.name))}${roads.length > 3 ? ` and ${roads.length - 3} more` : ''}` : ''}.` : '',
+      mine.length ? `${mine.length === 1 ? `The ${mine[0].house} traders are` : `${mine.length} trading houses are`} based here.` : '',
     ].filter(Boolean);
     if (trade.length) out.push(trade.join(' '));
     const now = [
@@ -207,8 +209,8 @@ export function countyStory(sim: SimState, env: Env, lib: Library, ci: number): 
   const book = sim.ledger?.[key];
   const gate = book?.gate !== undefined ? sim.settlements.find((q) => q.id === book.gate) : undefined;
   if (book) {
-    const links = gate ? (sim.links ?? []).filter((l) => l.a === gate.id || l.b === gate.id) : [];
-    out.push(`${gate ? `Its market is at ${gate.name}, on the road. ` : ''}${book.deals.length} deal${book.deals.length === 1 ? '' : 's'} stand between its settlements; the county has taken ${Math.round(book.wealth).toLocaleString()} in fees.${links.length ? ` It trades with ${list(links.map((l) => nameOf(sim, l.a === gate!.id ? l.b : l.a)))}.` : ''}${Object.keys(book.short).length ? ` It has gone short of ${list(Object.keys(book.short))}.` : ''}`);
+    const roads = gate ? (sim.tradeRoutes ?? []).filter((r) => r.stops.includes(gate.id)) : [];
+    out.push(`${gate ? `Its market is at ${gate.name}, on the road. ` : ''}${book.deals.length} deal${book.deals.length === 1 ? '' : 's'} stand between its settlements; the county has taken ${Math.round(book.wealth).toLocaleString()} in fees.${roads.length ? ` It trades by ${list(roads.slice(0, 3).map((r) => r.name))}.` : ''}${Object.keys(book.short).length ? ` It has gone short of ${list(Object.keys(book.short))}.` : ''}`);
   }
   const made: Record<string, number> = {};
   for (const q of towns) for (const [id, v] of Object.entries(settlementMakes(q))) made[id] = (made[id] ?? 0) + v * baseWorth(env, id);

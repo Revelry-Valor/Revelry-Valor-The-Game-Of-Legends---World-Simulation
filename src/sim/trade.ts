@@ -9,8 +9,7 @@ import { AIR_PACE, nextWaypoint, routePlan, SHIP_PACE, type RoutePlan } from './
 import { stepCost, traderWay } from './roads';
 import { note, townFx } from './culture';
 import { acceptance, noteBetween } from './cultureChange';
-import { countyAt } from '../core/counties';
-import { countyKey, countyTowns, gatesOf, MARKET_FEE, type CountyBook, type TradeLink } from './ledger';
+import { countyKey, countyTowns, gatesOf, MARKET_FEE, type CountyBook } from './ledger';
 
 /**
  * Markets and trade (REDESIGN.md 8.4h, Phase 7 step 2).
@@ -36,7 +35,7 @@ export function baseWorth(env: Env, id: string): number {
 const scarcity = (months: number, target: number) => Math.max(0.35, Math.min(4, Math.pow(target / Math.max(0.25, months), 0.6)));
 
 /** How much of a good people want each month here (besides food). */
-function desire(env: Env, id: string, pop: number): number {
+export function desire(env: Env, id: string, pop: number): number {
   const r = resInfoOf(env, id);
   if (!r) return pop * 0.002;
   const nd = NEEDS.find((n) => n.match(r));
@@ -146,6 +145,8 @@ export interface TradeContext {
   cellAt: (x: number, y: number) => number;
   rand: () => number;
   log: (text: string, x?: number, y?: number) => void;
+  /** A name in a culture's sounds (a trader's house). */
+  name?: (cultureId: string) => string;
 }
 
 /** How readily two settlements trade (0 never, 1 freely): kin freely, wary peoples less, never with a grudge or an open fight. */
@@ -193,8 +194,8 @@ function barterReturn(env: Env, home: Settlement, partner: Settlement, partnerSp
   return out;
 }
 
-const CARRY_PERSON = 2;
-const CARRY_ANIMAL = 6;
+export const CARRY_PERSON = 2;
+export const CARRY_ANIMAL = 6;
 
 /** The points between two settlements (they don't move, so worked out once). */
 const paths = new WeakMap<SimState, Map<string, number[]>>();
@@ -225,14 +226,14 @@ const coastal = (c: TradeContext, st: Settlement) => {
  * The counties' markets on the road (stage 2): with counties, trade between counties goes through
  * each county's gate. Keyed by gate id: the county's settlements and its book. Worked out once a day.
  */
-interface Markets {
+export interface Markets {
   /** Each county's gate, by county. */
   gates: Map<number, Settlement>;
   members: Map<number, Settlement[]>;
   book: Map<number, CountyBook>;
 }
 const marketCache = new WeakMap<SimState, { day: number; m: Markets }>();
-function marketsOf(c: TradeContext, review = false): Markets | null {
+export function marketsOf(c: TradeContext, review = false): Markets | null {
   const { sim, env } = c;
   if (!env.pmap) return null;
   const hit = marketCache.get(sim);
@@ -250,7 +251,7 @@ function marketsOf(c: TradeContext, review = false): Markets | null {
 }
 
 /** What a gate's county can spare, all its settlements together. */
-function countySpare(c: TradeContext, members: Settlement[]): Record<string, number> {
+export function countySpare(c: TradeContext, members: Settlement[]): Record<string, number> {
   const out: Record<string, number> = {};
   for (const st of members) {
     const ri = c.info(st);
@@ -294,8 +295,6 @@ function drawFromCounty(c: TradeContext, m: Markets | null, gate: Settlement, id
   });
 }
 
-/** A gate's standing trade out (it has at most one), if any. */
-const linkFrom = (sim: SimState, id: number) => sim.links?.find((l) => l.a === id);
 
 /** Each month: settlements look for a good trade, and send a caravan if one is worth the road. */
 export function tradeMonth(c: TradeContext): void {
@@ -327,9 +326,8 @@ export function tradeMonth(c: TradeContext): void {
   for (let k = 0; k < sim.way.length; k++) if (sim.way[k]) fastest = Math.max(fastest, WAYS[sim.way[k]].speed);
   for (const a of live) {
     // A besieged town sends no caravans.
-    if (!turn(a) || a.pop < 50 || a.besieged || !trades(a) || sim.caravans.some((v) => v.from === a.id)) continue;
-    // A standing trade: to the same partner with the same goods, no looking about.
-    const link = markets && !a.layer ? linkFrom(sim, a.id) : undefined;
+    // With counties the surface trades by its trade roads' traders (traders.ts): only the sky and the deep send caravans.
+    if (!turn(a) || a.pop < 50 || a.besieged || !trades(a) || (markets && !a.layer) || sim.caravans.some((v) => v.from === a.id)) continue;
     const ra = c.info(a);
     if (!ra) continue;
     const pA = a.economy!.prices ?? {};
@@ -353,7 +351,7 @@ export function tradeMonth(c: TradeContext): void {
     const aloft = (st: Settlement) => !!st.layer && st.layer.startsWith('sky');
     // Coastal towns that know sailing may send their goods by ship, through the sea provinces.
     const sails = env.prov.real && coastal(c, a) && knows(c.lib, a, 'sailing');
-    for (const b of link ? live.filter((q) => q.id === link.b) : live) {
+    for (const b of live) {
       // A town under siege takes in no caravans.
       if (b === a || !trades(b) || b.besieged) continue;
       const d = c.dist(a.x, a.y, b.x, b.y);
@@ -392,7 +390,7 @@ export function tradeMonth(c: TradeContext): void {
       const sA = ready(a);
       const goods = Object.keys(sA)
         .map((id) => ({ id, ratio: (pB[id] ?? 0) / (pA[id] ?? Infinity), spare: sA[id] }))
-        .filter((g) => g.spare > 0.5 && (link?.out.length ? link.out.includes(g.id) && g.ratio > 1 : g.ratio > cost))
+        .filter((g) => g.spare > 0.5 && g.ratio > cost)
         .sort((x, y) => y.ratio - x.ratio);
       if (!goods.length) continue;
       const cargo: Record<string, number> = {};
@@ -411,16 +409,9 @@ export function tradeMonth(c: TradeContext): void {
       let got = 0;
       for (const [id, u] of Object.entries(back)) got += u * (pA[id] ?? baseWorth(env, id));
       const gain = (got / cost - given) * w;
-      if (gain > (link ? 0 : 2) && (!best || gain > best.gain)) best = { b, cargo, gain, worth: given, train, coal, ship, air };
+      if (gain > 2 && (!best || gain > best.gain)) best = { b, cargo, gain, worth: given, train, coal, ship, air };
     }
-    if (!best) {
-      if (link) link.fails++;
-      continue;
-    }
-    // Between counties' gates, the trade stands: the next trips go the same way.
-    if (link) {
-      if (!link.out.length) link.out = Object.keys(best.cargo);
-    } else if (markets && !a.layer && !best.b.layer) (sim.links ??= []).push({ a: a.id, b: best.b.id, out: Object.keys(best.cargo), back: [], since: sim.day, trips: 0, fails: 0 });
+    if (!best) continue;
     // Off it goes.
     for (const [id, u] of Object.entries(best.cargo)) drawFromCounty(c, markets, a, id, u);
     if (best.train) a.economy!.stores.coal -= best.coal;
@@ -442,7 +433,7 @@ export function tradeMonth(c: TradeContext): void {
   }
 }
 
-function traded(st: Settlement, day: number) {
+export function traded(st: Settlement, day: number) {
   const e = st.economy!;
   if (!e.traded || day - e.traded.since >= 360) e.traded = { out: 0, in: 0, caravans: 0, since: day };
   return e.traded;
@@ -599,14 +590,11 @@ function arriveThere(c: TradeContext, cv: Caravan, home: Settlement, b: Settleme
   updatePrices(env, b, rb.need);
   updatePrices(env, home, ra.need);
   const markets = marketsOf(c);
-  const link = markets && !home.layer && !b.layer ? sim.links?.find((l) => l.a === home.id && l.b === b.id) : undefined;
   const members = markets?.members.get(b.id);
-  let offer = members && members.length > 1 ? countySpare(c, members) : spareAll(env, b, rb.need);
-  if (link?.back.length) offer = Object.fromEntries(Object.entries(offer).filter(([id]) => link.back.includes(id)));
+  const offer = members && members.length > 1 ? countySpare(c, members) : spareAll(env, b, rb.need);
   const back = barterReturn(env, home, b, offer, cv.cargo, (cv.people * CARRY_PERSON + cv.animals * CARRY_ANIMAL) * (knows(c.lib, home, 'carts') || knows(c.lib, home, 'wheel') ? 1.5 : 1) * (cv.train ? 10 : 1));
   // Nothing to be had for it now (things changed on the road): no deal; the goods go home again.
   if (!Object.keys(back).length) {
-    if (link) link.fails++;
     cv.leg = 'home';
     return;
   }
@@ -632,13 +620,7 @@ function arriveThere(c: TradeContext, cv: Caravan, home: Settlement, b: Settleme
     sim.routes.push(route);
     const ca = sim.clans.find((q) => q.id === home.clan)?.name;
     const cb = sim.clans.find((q) => q.id === b.clan)?.name;
-    if (!link) c.log(`Traders from ${home.name} reached ${b.name}${home.clan !== b.clan ? ` (clan ${ca ?? '?'} with clan ${cb ?? '?'})` : ''}: ${what(cv.cargo)} for ${what(back)}.`, b.x, b.y);
-  }
-  if (link) {
-    if (!link.back.length) {
-      link.back = Object.keys(back);
-    }
-    link.trips++;
+    c.log(`Traders from ${home.name} reached ${b.name}${home.clan !== b.clan ? ` (clan ${ca ?? '?'} with clan ${cb ?? '?'})` : ''}: ${what(cv.cargo)} for ${what(back)}.`, b.x, b.y);
   }
   route.trips++;
   if (home.culture !== b.culture) {
@@ -664,56 +646,4 @@ function arriveHome(c: TradeContext, cv: Caravan, home: Settlement): void {
     e.away = Math.max(0, (e.away ?? 0) - cv.people);
   }
   sim.caravans = sim.caravans.filter((q) => q !== cv);
-}
-
-/**
- * The yearly review of the standing trades between counties: each county's gate looked at again,
- * a trade whose gate has changed handed to the new one, and each trade kept, changed or ended. One that failed more often than it went has its goods picked
- * afresh; one between peoples no longer willing ends. One unused two years running ends.
- */
-export function linksYear(c: TradeContext): void {
-  const { sim } = c;
-  const m = marketsOf(c, true);
-  if (!m || !sim.links?.length) {
-    if (!m) sim.links = [];
-    return;
-  }
-  const byId = new Map(sim.settlements.map((q) => [q.id, q]));
-  const gateFor = (id: number) => {
-    if (m.members.has(id)) return id;
-    // Its county's gate now, if it still stands.
-    const st = byId.get(id);
-    if (!st || st.layer) return -1;
-    return m.gates.get(countyAt(c.env.pmap!, st.x, st.y))?.id ?? -1;
-  };
-  const name = (id: number) => byId.get(id)?.name ?? 'a lost town';
-  const kept: TradeLink[] = [];
-  for (const l of sim.links) {
-    const a = gateFor(l.a);
-    const b = gateFor(l.b);
-    const sa = byId.get(a);
-    const sb = byId.get(b);
-    const year = sim.day - l.since >= 360;
-    // A trade unused a year is let lie; unused a second year running, it ends.
-    l.idle = year && l.trips === 0 ? (l.idle ?? 0) + 1 : 0;
-    const dead = !sa || !sb || a === b || kept.some((k) => k.a === a) || willingness(c, sa, sb) <= 0 || l.idle >= 2;
-    if (dead) {
-      // Only a trade that was known (it stood a year) is news when it ends.
-      if (l.told) c.log(`The standing trade between ${name(l.a)} and ${name(l.b)} has ended.`, byId.get(l.b)?.x, byId.get(l.b)?.y);
-      continue;
-    }
-    [l.a, l.b] = [a, b];
-    // A trade that has stood its first year, and gone, is news (the many that come to nothing pass quietly).
-    if (!l.told && year && l.trips > 0) {
-      l.told = true;
-      const goods = (ids: string[]) => ids.map((id) => resInfoOf(c.env, id)?.name.toLowerCase() ?? id).join(' and ') || 'what they can';
-      c.log(`${name(l.a)} and ${name(l.b)}, the markets of their counties, have a standing trade: ${goods(l.out)} for ${goods(l.back)}.`, byId.get(l.b)?.x, byId.get(l.b)?.y);
-    }
-    // More came to nothing than went well: the goods are picked afresh.
-    if (l.fails > l.trips) [l.out, l.back] = [[], []];
-    l.trips = 0;
-    l.fails = 0;
-    kept.push(l);
-  }
-  sim.links = kept;
 }

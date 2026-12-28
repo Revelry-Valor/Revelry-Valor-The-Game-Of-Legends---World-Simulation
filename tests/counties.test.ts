@@ -11,7 +11,8 @@ import { buildEnv, type Env } from '../src/sim/env';
 import { addDawnCity, makeRoom, newSim, raceInfo } from '../src/sim/sim';
 import { countyProduction, countyUse, roomOfTier, settlementMakes, spotFor } from '../src/sim/countyroom';
 import { countyKey, countyQuarter, countyTowns, dealsMonth, gatesOf, MARKET_FEE } from '../src/sim/ledger';
-import { caravansDay, linksYear, tradeMonth, type TradeContext } from '../src/sim/trade';
+import type { TradeContext } from '../src/sim/trade';
+import { capacityOf, traderWhere, tradersMonth, tradersQuarter } from '../src/sim/traders';
 import { countyNeighbours, countyRoads, countySeats, countyWalkLinks, spotWay } from '../src/sim/countyroads';
 import { netRoute, nodeNear, spotNet } from '../src/core/spotnet';
 import { straightCells, walkPlaces } from '../src/sim/roads';
@@ -352,7 +353,7 @@ describe('the county ledger and market (step 4, stage 1)', () => {
   });
 });
 
-describe('trade between counties through their markets on the road (stage 2)', () => {
+describe('trade between counties: markets on the road, trade roads and traders (stage 2; step 4)', () => {
   let env: Env;
   let lib: Library;
   beforeAll(() => {
@@ -399,15 +400,7 @@ describe('trade between counties through their markets on the road (stage 2)', (
     };
     return { c1, c2, sim, g1, m1, g2, m2, c, log };
   };
-  const months = (c: TradeContext, n: number) => {
-    for (let i = 0; i < n; i++) {
-      for (let d = 0; d < 30; d++) {
-        c.sim.day++;
-        caravansDay(c);
-      }
-      tradeMonth(c);
-    }
-  };
+
 
   it('makes the settlement on the road its county\u2019s market, and moves it only for one standing far better', () => {
     const { sim, g1, m1 } = world();
@@ -423,66 +416,116 @@ describe('trade between counties through their markets on the road (stage 2)', (
     expect(ch.map((x) => x.to)).toContain(m1);
   });
 
-  it('trades between counties only through their markets, with what the whole county can spare, as a standing trade', () => {
-    const { sim, g1, m1, g2, m2, c, log } = world();
-    // Only the markets send caravans.
-    const senders = new Set<number>();
-    for (let i = 0; i < 3; i++) {
-      months(c, 1);
-      for (const v of sim.caravans) senders.add(v.from);
+  /** Quarters run (each market looks for a road once a year, by its turn), until a road opens. */
+  const quarters = (c: TradeContext, n: number) => {
+    for (let q = 0; q < n && !c.sim.tradeRoutes?.length; q++) {
+      c.sim.day += 90;
+      tradersQuarter(c);
     }
-    expect(senders.size).toBeGreaterThan(0);
-    expect([...senders].every((id) => id === g1.id || id === g2.id)).toBe(true);
-    const link = sim.links!.find((l) => l.a === g1.id || l.a === g2.id)!;
-    expect(link).toBeDefined();
-    expect([g1.id, g2.id]).toContain(link.b);
-    // The goods left from the whole county: its other settlement sold its share to the market.
-    const member = link.a === g1.id ? m1 : m2;
-    expect(member.economy!.wealth ?? 0).toBeGreaterThan(0);
-    // The caravan reaches the far market and barters; the goods back are set for the trips to come.
-    months(c, 4);
-    expect(link.back.length).toBeGreaterThan(0);
-    expect(link.trips).toBeGreaterThan(0);
-    // Not news until it has stood a year.
-    expect(log.some((t) => /standing trade/.test(t))).toBe(false);
-    // The yearly review keeps it while it goes well, and tells of it.
-    sim.day = Math.max(sim.day, link.since + 400);
-    linksYear(c);
-    expect(sim.links).toContain(link);
-    expect(link.trips).toBe(0);
-    expect(link.told).toBe(true);
-    expect(log.some((t) => /have a standing trade/.test(t))).toBe(true);
+  };
+
+  it('opens a trade road between the markets, with a trader of one of them planning its round', () => {
+    const { sim, g1, g2, c, log } = world();
+    quarters(c, 4);
+    const r = sim.tradeRoutes![0];
+    expect(r).toBeDefined();
+    expect([r.stops[0], r.stops[r.stops.length - 1]].sort()).toEqual([g1.id, g2.id].sort());
+    expect(r.path.length).toBeGreaterThan(1);
+    expect(r.at).toHaveLength(r.stops.length);
+    const t = sim.traders![0];
+    expect([g1.id, g2.id]).toContain(t.home);
+    // Out: what home can spare that the far market pays more for; sold there; what home wants brought back.
+    const far = t.home === g1.id ? g2 : g1;
+    const out = t.home === g1.id ? 'amber' : 'copper';
+    const back = t.home === g1.id ? 'copper' : 'amber';
+    expect(t.legs[0].buy[out]).toBeGreaterThan(0);
+    expect(t.legs.find((l) => l.stop === far.id)!.sell[out]).toBeGreaterThan(0);
+    expect(t.legs.find((l) => l.stop === far.id)!.buy[back]).toBeGreaterThan(0);
+    expect(t.legs[t.legs.length - 1].sell[back]).toBeGreaterThan(0);
+    expect(t.round).toBeGreaterThan(1);
+    expect(capacityOf(t)).toBeGreaterThan(0);
+    expect(log.some((x) => /A trade road opens from/.test(x))).toBe(true);
   });
 
-  it('ends a standing trade at the review when it went unused two years running, or its far end is lost', () => {
-    const { sim, g1, g2, m2, c, log } = world();
-    // A trade that was known (it stood its first year): its end is news.
-    sim.links = [{ a: g1.id, b: g2.id, out: ['amber'], back: ['copper'], since: 0, trips: 0, fails: 0, told: true }];
-    sim.day = 400;
-    // One idle year: it is let lie.
-    linksYear(c);
-    expect(sim.links).toHaveLength(1);
-    expect(log.some((t) => /has ended/.test(t))).toBe(false);
-    // A second: it ends.
-    sim.day = 760;
-    linksYear(c);
-    expect(sim.links).toHaveLength(0);
-    expect(log.some((t) => /has ended/.test(t))).toBe(true);
-    sim.links = [{ a: g1.id, b: g2.id, out: ['amber'], back: ['copper'], since: 0, trips: 3, fails: 0 }];
-    // Its far county gone altogether (no settlement left there to take it over).
-    g2.ruined = true;
-    m2.ruined = true;
-    linksYear(c);
-    expect(sim.links).toHaveLength(0);
+  it('delivers by its round each month: bought from the whole county, sold at the far market, fees taken, the way worn', () => {
+    const { sim, g1, m1, g2, m2, c } = world();
+    quarters(c, 4);
+    const t = sim.traders![0];
+    const r = sim.tradeRoutes![0];
+    const [home, member, far] = t.home === g1.id ? [g1, m1, g2] : [g2, m2, g1];
+    const out = t.home === g1.id ? 'amber' : 'copper';
+    const farHad = far.economy!.stores[out] ?? 0;
+    const w0 = member.economy!.wealth ?? 0;
+    const tr0 = r.path.map((k) => sim.traffic[k]);
+    tradersMonth(c);
+    expect(far.economy!.stores[out]).toBeGreaterThan(farHad);
+    // The whole county sells: its other settlement earned from its share.
+    expect(member.economy!.wealth!).toBeGreaterThan(w0);
+    expect(Object.values(sim.ledger ?? {}).some((b) => b.wealth > 0)).toBe(true);
+    expect(r.path.some((k, i) => sim.traffic[k] > tr0[i])).toBe(true);
+    expect(sim.routes.some((q) => [q.a, q.b].includes(home.id))).toBe(true);
+    expect(t.earned).not.toBe(0);
   });
 
-  it('hands a standing trade to its county\u2019s new market when the old one is gone', () => {
-    const { sim, g1, m1, g2, c } = world();
-    sim.links = [{ a: g1.id, b: g2.id, out: ['amber'], back: ['copper'], since: 0, trips: 2, fails: 0 }];
-    g1.ruined = true;
-    linksYear(c);
-    expect(sim.links).toHaveLength(1);
-    expect(sim.links![0].a).toBe(m1.id);
+  it('places a trader by its timetable: at home at the start of a round, out on the road half way through', () => {
+    const { sim, c } = world();
+    quarters(c, 4);
+    const t = sim.traders![0];
+    const r = sim.tradeRoutes![0];
+    t.start = sim.day;
+    expect(traderWhere(sim, r, t).at).toBe(t.home);
+    sim.day += Math.round(t.round / 2);
+    expect(traderWhere(sim, r, t).at).not.toBe(t.home);
+  });
+
+  it('passes a market ruined since its round was planned without trading there', () => {
+    const { sim, g1, g2, c } = world();
+    quarters(c, 4);
+    const t = sim.traders![0];
+    const far = t.home === g1.id ? g2 : g1;
+    far.ruined = true;
+    delete far.economy;
+    expect(() => tradersMonth(c)).not.toThrow();
+    expect(t.short ?? 0).toBeGreaterThan(0);
+  });
+
+  it('holds a house to its number of traders, however rich it grows', () => {
+    const { sim, c } = world();
+    quarters(c, 4);
+    const t = sim.traders![0];
+    t.wealth = 1e9;
+    sim.traders!.push(...Array.from({ length: 6 }, (_, i) => ({ ...t, id: 9000 + i, legs: [...t.legs] })));
+    for (let q = 0; q < 6; q++) {
+      sim.day += 90;
+      tradersQuarter(c);
+    }
+    expect(sim.traders!.filter((q) => q.home === t.home).length).toBeLessThanOrEqual(3);
+  });
+
+  it('trades nothing with a realm under embargo', () => {
+    const { sim, g1, g2, c } = world();
+    sim.realmRelations = { [g1.clan < g2.clan ? `${g1.clan}|${g2.clan}` : `${g2.clan}|${g1.clan}`]: { opinion: 0, memory: 0, pacts: [], embargo: true } as never };
+    quarters(c, 4);
+    expect(sim.traders ?? []).toHaveLength(0);
+  });
+
+  it('gives up a road that no longer pays, and lets a road without traders go after a year', () => {
+    const { sim, g1, m1, g2, m2, c } = world();
+    quarters(c, 4);
+    expect(sim.traders!.length).toBeGreaterThanOrEqual(1);
+    // Nothing left to trade: two losing quarters and it gives up.
+    for (const q of [g1, m1, g2, m2]) q.economy!.stores = { grain: 9000 };
+    for (let i = 0; i < 3; i++) {
+      sim.day += 90;
+      tradersMonth(c);
+      tradersQuarter(c);
+    }
+    expect(sim.traders).toHaveLength(0);
+    for (let i = 0; i < 5; i++) {
+      sim.day += 90;
+      tradersQuarter(c);
+    }
+    expect(sim.tradeRoutes).toHaveLength(0);
   });
 });
 
