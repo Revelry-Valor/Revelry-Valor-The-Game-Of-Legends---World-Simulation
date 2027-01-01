@@ -1,3 +1,4 @@
+import { coastOf, type CoastKind } from '../core/coast';
 import { fbm, noise2 } from '../core/noise';
 import { COVER_BRUSHES, type CoverBrush, type Surface } from '../core/paint';
 import { REGION_KINDS } from '../core/geography';
@@ -197,6 +198,8 @@ export function renderPicture(surface: Surface, job: RenderJob, cl: Climate | nu
           if (f.wet[k] > 0) c = mix(c, SAT.lush, f.wet[k] * 0.55 * (1 - f.face[k]));
           // River banks, floodplains, deltas and lake shores, as the climate makes them.
           c = waterside(c, f, k, ck >= 0 ? cl!.zone[ck] : -1, steep, x, y, px, seed, false);
+          // The shore: beaches, rock, mud flats and the rest, along the coast.
+          c = shoreline(c, f, k, (v - 1.5) / gv * px, ck >= 0 ? cl!.zone[ck] : -1, x, y, px, seed, false);
           // Volcanoes: dark basalt with paler ash streaks; lava flows black and ropy.
           if (f.volcano[k] > 0) c = mix(c, mix(SAT.basalt, SAT.ash, 0.5 + 0.5 * fbm(x, y, 2, px, seed + 57, 4)), f.volcano[k] * 0.85);
           if (f.lava[k] > 0) c = mix(c, mix(SAT.lava, SAT.basalt, 0.4 * (fbm(x, y, 0.8, px, seed + 58, 4) + 1)), f.lava[k]);
@@ -253,6 +256,7 @@ export function renderPicture(surface: Surface, job: RenderJob, cl: Climate | nu
           if (f.track[k] > 0.3 && Math.sin((x + y) / Math.max(px * 3, 0.3)) > 0) c = mix(c, PAPER.ink, f.track[k] * 0.6);
           if (f.wet[k] > 0) c = mix(c, COVER_PAPER.forest, f.wet[k] * 0.3);
           c = waterside(c, f, k, ck >= 0 ? cl!.zone[ck] : -1, 0, x, y, px, seed, true);
+          c = shoreline(c, f, k, (v - 1.5) / gv * px, ck >= 0 ? cl!.zone[ck] : -1, x, y, px, seed, true);
           if (f.volcano[k] > 0) c = mix(c, PAPER.shade, f.volcano[k] * 0.35);
           if (f.lava[k] > 0) c = mix(c, PAPER.ink, f.lava[k] * (fbm(x, y, 0.6, px, seed + 58, 3) > 0 ? 0.75 : 0.5));
           if (f.lavaGlow[k] > 0) c = mix(c, [200, 70, 30], f.lavaGlow[k] * 0.6);
@@ -422,6 +426,35 @@ function waterside(c: RGB, f: ReturnType<typeof evaluate>, k: number, zone: numb
     else c = mix(c, coverTint('marsh', x, y, px, seed, paper), Math.min(0.7, shore * (0.25 + 0.5 * rip + (cold ? 0.2 : 0)) * patchy));
   }
   return c;
+}
+
+/** Shore colours (satellite, paper). */
+const SHORE: Record<CoastKind, [RGB, RGB]> = {
+  sand: [hex('#e3d3a4'), hex('#efe3bd')],
+  shingle: [hex('#a39b8c'), hex('#d4cdbd')],
+  rock: [hex('#847c70'), hex('#b9ae9a')],
+  cliff: [hex('#6c645a'), hex('#8f8472')],
+  mud: [hex('#8c7e63'), hex('#cdbf9d')],
+  marsh: [hex('#7f8f5a'), hex('#c2c79a')],
+  mangrove: [hex('#35603a'), hex('#9fb78f')],
+  ice: [hex('#eef4f6'), hex('#f7f9fa')],
+};
+
+/**
+ * The shore along the coast (core/coast.ts): a band inland from the water's edge, as wide as the
+ * coast there has it. `fromWater` is how far this point is from the edge (km, from how fast the
+ * ground changes: true at any zoom).
+ */
+function shoreline(c: RGB, f: ReturnType<typeof evaluate>, k: number, fromWater: number, zone: number, x: number, y: number, px: number, seed: number, paper: boolean): RGB {
+  if (!(fromWater < 6.5)) return c;
+  const co = coastOf({ mountain: f.mountain[k], hill: f.hill[k], face: f.face[k], plateau: f.plateau[k], volcanic: Math.max(f.volcano[k], f.lava[k]), glacier: f.cover.glacier?.[k] ?? 0, mouth: f.mouth[k], mouthWidth: f.mouthWidth[k], zone }, x, y, seed);
+  // A soft edge a point wide, and a little raggedness so it is no ruled line.
+  const edge = co.widthKm * (1 + 0.25 * fbm(x, y, Math.max(co.widthKm * 3, 0.3), px, seed + 703, 3));
+  const a = 1 - smooth(edge - px * 0.5, edge + px * 0.5, fromWater);
+  if (a <= 0) return c;
+  let col = SHORE[co.kind][paper ? 1 : 0];
+  if (!paper && (co.kind === 'sand' || co.kind === 'shingle' || co.kind === 'mud')) col = mix(col, [255, 250, 235], 0.12 * (fbm(x, y, 0.2, px, seed + 704, 2) + 1));
+  return mix(c, col, a * (co.kind === 'cliff' ? 0.7 : 0.9));
 }
 
 /** The ground cover the climate gives a point: its main cover, with the second in patches by its share. */

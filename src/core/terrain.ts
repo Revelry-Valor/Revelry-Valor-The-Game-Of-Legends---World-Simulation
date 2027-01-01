@@ -85,6 +85,10 @@ export interface Fields {
   flood: Float32Array;
   /** The mouth of a big river: a delta, 0–1. */
   delta: Float32Array;
+  /** Near where a river meets the sea or a lake, 1 at its mouth fading out (silt and sand it brings down), 0–1. */
+  mouth: Float32Array;
+  /** The width (km) of the river mouth nearest, where `mouth` > 0. */
+  mouthWidth: Float32Array;
   /** A lake's shoreline fringe (reeds, marsh; salt round a closed lake in dry country), 0–1. */
   shore: Float32Array;
   /** 1 on and round a lake no river flows out of (salty in a dry climate). */
@@ -488,6 +492,8 @@ export function evaluate(surface: Surface, g: Grid, o: Options): Fields {
     bank: new Float32Array(n),
     flood: new Float32Array(n),
     delta: new Float32Array(n),
+    mouth: new Float32Array(n),
+    mouthWidth: new Float32Array(n),
     shore: new Float32Array(n),
     lakeClosed: new Uint8Array(n),
     volcano: new Float32Array(n),
@@ -775,6 +781,30 @@ export function evaluate(surface: Surface, g: Grid, o: Options): Fields {
             if (de > f.delta[i]) f.delta[i] = de;
           }
         });
+        // Its mouth (a river joining no other: into the sea or a lake): the silt and sand it brings
+        // down reach along the coast either side, further for a wider river.
+        if (!s.joins && !(gone && gone[gone.length - 1])) {
+          const mw = info.widths[info.widths.length - 1];
+          const R = Math.min(22, 3 + 6 * Math.sqrt(mw));
+          const mx = s.pts[s.pts.length - 2];
+          const my = s.pts[s.pts.length - 1];
+          for (const off of offsetsFor(s, g, o)) {
+            const i0 = Math.max(0, Math.floor((mx + off - R - g.x0) / px));
+            const i1 = Math.min(g.w - 1, Math.ceil((mx + off + R - g.x0) / px));
+            const j0 = Math.max(0, Math.floor((my - R - g.y0) / px));
+            const j1 = Math.min(g.h - 1, Math.ceil((my + R - g.y0) / px));
+            for (let j = j0; j <= j1; j++)
+              for (let i = i0; i <= i1; i++) {
+                const d = Math.hypot(g.x0 + i * px - mx - off, g.y0 + j * px - my);
+                const m = 1 - smooth(0, R, d);
+                const k = j * g.w + i;
+                if (m > f.mouth[k]) {
+                  f.mouth[k] = m;
+                  f.mouthWidth[k] = mw;
+                }
+              }
+          }
+        }
         for (const fall of s.falls ?? []) {
           if (typeof fall !== 'object') continue;
           const w = widthAt(info, fall.at) / 2;

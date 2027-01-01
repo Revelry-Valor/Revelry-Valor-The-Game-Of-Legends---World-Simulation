@@ -1,3 +1,4 @@
+import { coastAt, COAST_NAMES } from '../core/coast';
 import { freshWaters, geoCell, geoNames, lakeAt, riverAt, type GeoFeature } from '../core/geography';
 import { regionAt, waterAt } from '../core/finegeo';
 import { autoCoverName, climateAt, climateCrystals, nearestPoint, rainClass, RAIN_NAMES, sampleField, ZONE_INFO, type Climate, type FlowPath } from '../core/climate';
@@ -1769,6 +1770,15 @@ export function createMapView(o: MapViewOptions): MapView {
         add('Water', nm ? `${nm} (lake)` : 'Lake');
       }
       if (p.waterfall) add('Water', 'Waterfall');
+      // The shore, on the coast: what it is and how wide.
+      if (!p.water) {
+        const ck = cl ? geoCell(cl, xw, y) : -1;
+        const co = coastAt(w.surface, xw, y, { seed: s.seed, wrapKm: s.edges === 'wrap' ? s.widthKm : 0 }, ck >= 0 ? cl!.zone[ck] : -1);
+        if (co) {
+          const ft = co.widthKm * 3280.84;
+          add('Coast', `${COAST_NAMES[co.kind]}, about ${ft < 5280 ? `${Math.round(ft / 10) * 10} ft (${Math.round(co.widthKm * 1000)} m)` : formatDistance(co.widthKm)} deep`);
+        }
+      }
       if (p.wet > 0.4 && !p.water) add('Water', 'Well watered');
     }
     if (p.whirlpool) add('Hazard', p.whirlpool.dangerous ? 'Whirlpool (dangerous)' : 'Whirlpool');

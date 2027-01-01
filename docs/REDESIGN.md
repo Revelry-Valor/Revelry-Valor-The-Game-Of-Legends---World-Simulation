@@ -444,6 +444,18 @@ The author's message: rivers had gaps where they met the sea and where they met 
 - River provinces go a step and a half past the last land point into the sea or lake (and start that far inside a lake a river leaves), and always include the river's very end; their banks are borders only over land.
 - Rivers at least `fordKm` wide (0.1 km by default) are traced unbroken on the provinces' grid as cuts: no province grows across one, and borders beside one are laid on its line.
 
+**Built: beaches and coastlines** (`core/coast.ts` `coastOf`, `coastAt`; `core/terrain.ts` `mouth`, `mouthWidth`; `render/paintmap.ts` `shoreline`; the "Under the cursor" readout).
+- Every stretch of sea coast has a shore, a band inland from the water's edge, worked out from what meets the sea there:
+  - **Ice shore** on an ice cap or glacier.
+  - **Sea cliffs** where rock faces, plateaus or high mountains meet the sea.
+  - **Rocky shore** by foothills, hills and volcanic ground, and on the odd headland along any coast.
+  - **Round a river's mouth: mud flats, salt marsh, or mangroves** (in the tropics). They are deepest at the mouth and thin away along the coast. How far they reach depends on the mouth's width (up to about 6 km), and the silt spreads further for a wider river.
+  - **Shingle beaches** on cold coasts (subarctic, tundra).
+  - **Sandy beaches** elsewhere, their width varying along the coast (about 130 to 1,500 feet). They are wider either side of a river mouth, from the sand the river brings down.
+- A river joining no other (into the sea or a lake) gives the ground round its mouth `mouth` (1 there, fading out over 3 km plus six times the square root of its width in km) and `mouthWidth`.
+- The map paints the band from how far each point is from the water's edge, worked out from how fast the ground changes there, so the band is as wide in miles at any zoom (a soft edge a point wide). The readout names the shore under the cursor and how deep it is.
+- Lake shores keep their reeds and salt.
+
 **Lakes**
 - Placed by you, or created automatically by rifts and waterfalls. Rainfall never creates lakes on its own.
 
