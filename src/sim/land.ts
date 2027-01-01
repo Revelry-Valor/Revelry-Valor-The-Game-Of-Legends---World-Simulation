@@ -196,8 +196,6 @@ export function provAt(env: Env, x: number, y: number): number {
   }
   return p;
 }
-/** The province a climate point lies in. */
-export const provOfCell = (env: Env, k: number) => (k >= 0 ? env.prov.of[k] : -1);
 /** Land a people can hold (not sea, lake or impassable peaks). */
 export const holdable = (env: Env, p: number) => p >= 0 && env.prov.kind[p] === PK.land;
 

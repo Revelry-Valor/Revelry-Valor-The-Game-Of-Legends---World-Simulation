@@ -31,7 +31,6 @@ export const ZONE_INFO = [
   { name: 'Tundra', colour: '#a9b7b4' },
   { name: 'Ice cap', colour: '#eaf2f5' },
 ] as const;
-export type ZoneCode = number;
 
 /** Rain index thresholds: below WET is dry, from VERY_WET up is very wet. */
 export const RAIN_WET = 0.12;

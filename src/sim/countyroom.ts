@@ -1,4 +1,4 @@
-import { countiesOf, countyAt, type CountyMap } from '../core/counties';
+import { countiesOf, countyAt, type CountyMap, countyNear } from '../core/counties';
 import type { Env } from './env';
 import type { VillageSite } from './rural';
 import type { Settlement, SimState } from './state';
@@ -89,7 +89,7 @@ export function freeSpots(sim: SimState, env: Env, p: number, u = countyUse(sim,
 export function spotFor(sim: SimState, env: Env, x: number, y: number, anyRoom = false): { x: number; y: number; county: number } | null {
   const u = countyUse(sim, env);
   if (!u || !env.pmap) return null;
-  const c = countyAt(env.pmap, x, y);
+  const c = countyNear(env.pmap, x, y);
   if (c < 0) return null;
   const county = u.cm.counties[c];
   if (!anyRoom && county.room - u.use[c].used < 1) return null;
@@ -116,7 +116,7 @@ export function countyProduction(sim: SimState, env: Env): Map<number, Record<st
   if (!env.pmap) return out;
   for (const st of sim.settlements) {
     if (st.ruined || st.layer) continue;
-    const c = countyAt(env.pmap, st.x, st.y);
+    const c = countyNear(env.pmap, st.x, st.y);
     if (c < 0) continue;
     const sum = out.get(c) ?? {};
     for (const [id, v] of Object.entries(settlementMakes(st))) sum[id] = (sum[id] ?? 0) + v;

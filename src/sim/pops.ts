@@ -435,14 +435,6 @@ export function countryYear(sim: SimState, env: Env, nearestKin: (race: string, 
   sim.country = next;
 }
 
-/** Everyone of a province: its wild folk and the people of its settlements (for its make-up). */
-export function provincePops(sim: SimState, env: Env, p: number, provOf: (st: Settlement) => number): Pop[] {
-  const out: Pop[] = [];
-  for (const q of sim.country?.[countryKey(env, p)] ?? []) addPop(out, q);
-  for (const st of sim.settlements) if (!st.ruined && st.pops && provOf(st) === p) for (const q of st.pops) addPop(out, q);
-  return out;
-}
-
 /** A year's share of a province's wild folk drawn to the faith of its towns, at most (when the towns far outnumber the wild folk). */
 export const FAITH_PULL = 0.05;
 

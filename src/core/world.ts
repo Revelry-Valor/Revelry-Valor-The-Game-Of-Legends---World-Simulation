@@ -18,12 +18,6 @@ export const LAYERS = [
 
 export type LayerId = (typeof LAYERS)[number]['id'];
 
-/** A place on a flat map: kilometres east and south of its north-west corner. */
-export interface FlatPoint {
-  x: number;
-  y: number;
-}
-
 /** Version of the saved-world format; bumped when it changes. */
 export const WORLD_FORMAT = 2;
 

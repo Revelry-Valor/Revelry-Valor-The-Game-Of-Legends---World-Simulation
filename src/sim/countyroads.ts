@@ -1,4 +1,4 @@
-import { countyAt } from '../core/counties';
+import { countyNear } from '../core/counties';
 import { countyNeighbours, netRoute, nodeNear, spotNet, type SpotNet } from '../core/spotnet';
 import { landCell, type Env } from './env';
 import { findWay, straightCells } from './roads';
@@ -50,8 +50,8 @@ export function spotWay(sim: SimState, env: Env, ax: number, ay: number, bx: num
   const pm = env.pmap;
   if (!pm) return null;
   const net = spotNet(pm);
-  const na = nodeNear(pm, net, ax, ay, countyAt(pm, ax, ay));
-  const nb = nodeNear(pm, net, bx, by, countyAt(pm, bx, by));
+  const na = nodeNear(pm, net, ax, ay, countyNear(pm, ax, ay));
+  const nb = nodeNear(pm, net, bx, by, countyNear(pm, bx, by));
   const route = netRoute(net, na, nb);
   if (!route) return null;
   const out: number[] = [];
@@ -80,7 +80,7 @@ export function countySeats(sim: SimState, env: Env): Map<number, Settlement> {
   const byCounty = new Map<number, Settlement[]>();
   for (const st of sim.settlements) {
     if (st.ruined || st.layer || st.partOf !== undefined) continue;
-    const c = countyAt(pm, st.x, st.y);
+    const c = countyNear(pm, st.x, st.y);
     if (c < 0) continue;
     (byCounty.get(c) ?? byCounty.set(c, []).get(c)!).push(st);
   }
@@ -106,7 +106,7 @@ export function countyWalkLinks(sim: SimState, env: Env, places: WalkPlace[], di
   const index = new Map(places.map((p, i) => [p.key, i]));
   const byCounty = new Map<number, number[]>();
   places.forEach((p, i) => {
-    const c = countyAt(pm, p.x, p.y);
+    const c = countyNear(pm, p.x, p.y);
     if (c >= 0) (byCounty.get(c) ?? byCounty.set(c, []).get(c)!).push(i);
   });
   const hub = new Map<number, number>();

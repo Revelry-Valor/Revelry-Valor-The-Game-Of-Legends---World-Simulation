@@ -349,9 +349,6 @@ export function brushDefaults(id: BrushId): Omit<Stroke, 'id' | 'pts'> {
   };
 }
 
-/** Brushes whose strokes belong to a season (summer, winter or both). */
-export const SEASONAL: BrushId[] = ['current', 'wind', 'high', 'itcz'];
-
 /** The season a stroke holds in. */
 export function strokeSeason(st: Stroke): 'both' | 'summer' | 'winter' {
   const v = st.season ?? st.highSeason ?? 'both';

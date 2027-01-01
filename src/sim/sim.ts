@@ -13,13 +13,13 @@ import { holdYear, type Presence } from './holding';
 import { PATH_WEAR, villagePaths } from './roads';
 import { blendYear, subracesYear } from './subraces';
 import { countyUse, roomOfTier, spotFor } from './countyroom';
-import { countyAt } from '../core/counties';
+import { countyNear } from '../core/counties';
 import { bindProvinces, claimNear, heldArea, holderOf, provAt, provinceSpan, provincesNear, setHolder, tidyProvinces, transferAll, useProvinces } from './land';
 import { landCell, PLANT_K, type Env, type ResInfo } from './env';
 import { attraction, hardBirths, hardDeaths, type Wants } from './attraction';
 import { adaptYear } from './adapt';
 import { economyMonth, forgetReach, ledgerMonth, newEconomy } from './economy';
-import { countyQuarter, countyTowns, dealsMonth } from './ledger';
+import { countryMonth, countyQuarter, countyTowns, dealsMonth } from './ledger';
 import { baseWorth, caravansDay, marketsOf, tradeMonth, type TradeContext } from './trade';
 import { tradersMonth, tradersQuarter } from './traders';
 import { courtYear, payWorks } from './court';
@@ -42,7 +42,7 @@ import { traitsYear } from './traits';
 import { addFarmFood, farmLayer, farmYear, isFarmed, sitesYear, type RuralContext, type VillageSite } from './rural';
 import { arableAt, fertilityAt } from './food';
 import { CITY, MARKET, TIERS, tierOf, tiersYear, TOWN_FIELDS_KM } from './tiers';
-import { catchmentYear, deliverMonth, drawsFood, farmShareOf, RENT, TO_TOWN } from './catchment';
+import { catchmentYear, rentMonth, drawsFood, farmShareOf, RENT, TO_TOWN } from './catchment';
 import { CULTURE_TICK, cultureTick } from './culturetick';
 import { classShares, classYear, countryFaithYear, countryOf, fromCountry, joinPops, mainOf, movePeople, popsOf, startPops, takePops, toCountry, tongueOf, countryYear } from './pops';
 import { DAYS_PER_MONTH, DAYS_PER_YEAR, northernSummer, type Clan, type Point, type LiveCulture, type Settlement, type SetupRow, type SimEvent, type SimState, type Sortie, type Tribe } from './state';
@@ -933,7 +933,7 @@ function techContext(sim: SimState, env: Env, lib: Library): TechContext {
     patron: (st) => (st.patron && st.patron.until > sim.day ? 1.5 : 1),
     countyOf: (st) => {
       let v = counties.get(st.id);
-      if (v === undefined) counties.set(st.id, (v = env.pmap && !st.layer ? countyAt(env.pmap, st.x, st.y) : -1));
+      if (v === undefined) counties.set(st.id, (v = env.pmap && !st.layer ? countyNear(env.pmap, st.x, st.y) : -1));
       return v;
     },
   };
@@ -1288,8 +1288,9 @@ function monthly(sim: SimState, env: Env, lib: Library, info: Info): void {
   }
   // Settlements: fed from the land round them, worked harder than a tribe can (gardens and stores).
   // Towns: and with the food they draw from the provinces they reach (catchment.ts), a month's share into their stores.
-  // Food from outside: rent and tax, and what the country sells at market for the town's goods (catchment.ts).
-  for (const st of sim.settlements) if (st.imports && !st.ruined && st.economy) deliverMonth(env, st, info(st)?.need ?? 1);
+  // Food from outside: rent and tax, free (catchment.ts), then what the country sells at market, bought through the county market (ledger.ts).
+  for (const st of sim.settlements) rentMonth(st);
+  countryMonth(sim, env, (st) => info(st)?.need ?? 1);
   // The counties' standing deals (ledger.ts); each quarter, their markets meet.
   if (env.pmap) {
     dealsMonth(sim);
@@ -1709,7 +1710,7 @@ function foundFromSite(sim: SimState, env: Env, lib: Library, info: Info, site: 
  */
 export function makeRoom(sim: SimState, env: Env, st: Settlement, tier: number): boolean {
   const u = countyUse(sim, env);
-  const c = env.pmap ? countyAt(env.pmap, st.x, st.y) : -1;
+  const c = env.pmap ? countyNear(env.pmap, st.x, st.y) : -1;
   if (!u || c < 0) return true;
   const county = u.cm.counties[c];
   const cost = (t: number) => Math.min(county.room, roomOfTier(t));
@@ -1757,7 +1758,7 @@ export function makeRoom(sim: SimState, env: Env, st: Settlement, tier: number):
 /** Room for a farm village to become a market town (three points of room for its one): from free room, else the smallest farm villages of its county joining it. */
 function siteRoom(sim: SimState, env: Env, site: VillageSite, key: string): boolean {
   const u = countyUse(sim, env);
-  const c = env.pmap ? countyAt(env.pmap, site.x, site.y) : -1;
+  const c = env.pmap ? countyNear(env.pmap, site.x, site.y) : -1;
   if (!u || c < 0) return true;
   const county = u.cm.counties[c];
   const need = Math.min(county.room, roomOfTier(MARKET)) - 1;

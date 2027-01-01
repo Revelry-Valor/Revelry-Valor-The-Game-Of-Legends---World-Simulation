@@ -17,8 +17,6 @@ import { milesToKm } from './units';
 /** Land a county is made for (square miles), and land a point of room is. */
 export const COUNTY_SQ_MI = 350;
 export const ROOM_SQ_MI = 60;
-/** Room each size of settlement takes (a great city takes the whole county). */
-export const ROOM_OF = { village: 1, town: 3, city: 6 } as const;
 
 export interface County {
   /** Its index in the list; its province (index into the province map). */
@@ -212,6 +210,26 @@ export function countyAt(pm: ProvinceMap, x: number, y: number): number {
     i = ((i % w) + w) % w;
   }
   return countiesOf(pm).label[j * w + i];
+}
+
+/**
+ * The county a place belongs to: the one it stands in, else (a place on a shore or a river's
+ * point of the grid) the nearest county point within two grid steps; −1 where there is none.
+ */
+export function countyNear(pm: ProvinceMap, x: number, y: number): number {
+  const c = countyAt(pm, x, y);
+  if (c >= 0) return c;
+  const { px } = pm.grid;
+  let best = -1;
+  let bd = Infinity;
+  for (let dj = -2; dj <= 2; dj++)
+    for (let di = -2; di <= 2; di++) {
+      const d = di * di + dj * dj;
+      if (d === 0 || d >= bd) continue;
+      const q = countyAt(pm, x + di * px, y + dj * px);
+      if (q >= 0) [best, bd] = [q, d];
+    }
+  return best;
 }
 
 /** The province of each county border (in the order the borders were kept). */

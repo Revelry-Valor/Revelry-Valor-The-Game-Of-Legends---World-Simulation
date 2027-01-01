@@ -1,7 +1,7 @@
 import type { Library } from '../core/library';
 import type { Env } from './env';
 import { addPop, mainOf, materialOf, tidy, total, type Pop } from './pops';
-import type { LiveCulture, Settlement, SimState } from './state';
+import type { Settlement, SimState } from './state';
 import { similarity } from './traits';
 import { STANCE_RECEPTIVE } from './identity';
 import { barrier, relatedness } from './languages';
@@ -313,5 +313,3 @@ export function cultureTick(c: TickContext): Map<number, ProvPress> {
   return press;
 }
 
-/** The culture a pop's goods, houses and dress come from (for its card). */
-export const materialName = (cultures: LiveCulture[], q: Pop) => cultures.find((c) => c.id === materialOf(q))?.name ?? '';

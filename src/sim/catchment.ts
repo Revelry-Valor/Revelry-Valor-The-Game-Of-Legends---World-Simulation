@@ -1,7 +1,6 @@
 import type { Env } from './env';
-import { cropYear, isFood, PROVISIONS } from './economy';
+import { cropYear, PROVISIONS } from './economy';
 import type { FarmLayer } from './rural';
-import { baseWorth, spareAll } from './trade';
 import type { Settlement, SimState } from './state';
 import { FARM_SHARE, GRAZING_KM, MARKET, tierOf } from './tiers';
 
@@ -37,9 +36,10 @@ import { FARM_SHARE, GRAZING_KM, MARKET, tierOf } from './tiers';
  *   for the capital (feudal lords keep most at their seats; the state sends most to the capital, if
  *   the capital can reach the province). It comes in free. Where it is more than the farmers spare,
  *   it comes out of their own food: the country goes hungry.
- * - The market: what is left of the surplus the countryside sells to the towns that reach it, and
- *   the towns pay for it in goods (tools, cloth, salt, wares: whatever they can spare, at their own
- *   prices). A town with little to sell buys little: its crafts are what feed it.
+ * - The market: what is left of the surplus the countryside sells to the towns that reach it,
+ *   bought through the town's county market (ledger.ts `countryMonth`): paid for in goods (tools,
+ *   cloth, salt, wares: whatever it can spare, at its own prices), then in coin, the county taking
+ *   its tenth. A town with little to sell and no coin buys little: its crafts and trade feed it.
  * - Trade from afar (trade.ts): a town on a river or the coast deals in grain, buying half as much
  *   again as it eats from the provinces it reaches by water (paid in goods like the rest); its
  *   caravans and ships carry what it can spare to wherever food is dear.
@@ -76,7 +76,7 @@ export const TO_TOWN = 0.2;
 
 export type Mode = 'land' | 'river' | 'sea' | 'rent' | 'herd' | 'rail';
 export interface Imports {
-  /** Rations a year drawn, and from where (province id, rations, how). */
+  /** Rations a month drawn, and from where (province id, rations, how). */
   rations: number;
   from: [number, number, Mode][];
   /** Of them: owed as rent and tax (free), and offered at market (paid for in goods). */
@@ -358,47 +358,14 @@ export function catchmentYear(c: CatchmentContext): void {
 }
 
 /**
- * Each month: a town's food from outside comes in. Its rent and tax come in free; what the country
- * offers at market it buys with the goods it can spare (at its own prices), and gets only what it
- * can pay for (the rest the country people keep).
+ * Each month: a town's rent and tax in kind come in, free. (What the country offers it at market
+ * it buys through its county's market, ledger.ts `countryMonth`.)
  */
-export function deliverMonth(env: Env, st: Settlement, needPer: number): void {
+export function rentMonth(st: Settlement): void {
   const im = st.imports;
   const e = st.economy;
-  if (!im || !e || st.ruined) return;
-  const S = e.stores;
-  // (Imports worked out before rent and market were told apart come in as they did.)
-  if (im.rent === undefined && im.market === undefined) {
-    S[PROVISIONS] = (S[PROVISIONS] ?? 0) + im.rations;
-    return;
-  }
-  let got = im.rent ?? 0;
-  // It buys only to keep its stores at about half a year's food (a grain town a year's).
-  let food = 0;
-  for (const [id, v] of Object.entries(S)) if (isFood(env, id)) food += v;
-  const need = Math.max(1, st.pop * needPer);
-  const offered = Math.min(im.market ?? 0, Math.max(0, need * (im.deal ? STOCK_MONTHS * 2 : STOCK_MONTHS) - food - got));
-  if (offered > 0) {
-    const spare = spareAll(env, st, needPer);
-    let worth = 0;
-    const goods: [string, number, number][] = [];
-    for (const [id, v] of Object.entries(spare)) {
-      if (isFood(env, id) || v <= 0) continue;
-      const w = e.prices?.[id] ?? baseWorth(env, id);
-      // The country takes no more than half of what it can spare of any one thing (it keeps some to trade).
-      goods.push([id, v * 0.5, w]);
-      worth += v * 0.5 * w;
-    }
-    const pay = Math.min(offered * FOOD_WORTH, worth);
-    if (pay > 0) {
-      for (const [id, v] of goods) S[id] = Math.max(0, (S[id] ?? 0) - (v * pay) / worth);
-      const bought = pay / FOOD_WORTH;
-      got += bought;
-      im.bought = (im.bought ?? 0) + bought;
-      im.paid = (im.paid ?? 0) + pay;
-    }
-  }
-  if (got > 0) S[PROVISIONS] = (S[PROVISIONS] ?? 0) + got;
+  if (!im?.rent || !e || st.ruined) return;
+  e.stores[PROVISIONS] = (e.stores[PROVISIONS] ?? 0) + im.rent;
 }
 
 /** The towns each province's surplus goes to this year (for its card): town, rations, how. */

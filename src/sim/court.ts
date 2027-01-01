@@ -1,4 +1,4 @@
-import { countiesOf, countyAt } from '../core/counties';
+import { countiesOf, countyNear } from '../core/counties';
 import type { Library } from '../core/library';
 import { countyUse, settlementMakes } from './countyroom';
 import type { Env, ResInfo } from './env';
@@ -481,7 +481,7 @@ export function payWorks(sim: SimState, env: Env, st: Settlement, taken: Map<Set
     if (q.economy) q.economy.wealth = (q.economy.wealth ?? 0) + w;
     worth += w;
   }
-  const ci = countyAt(env.pmap, st.x, st.y);
+  const ci = countyNear(env.pmap, st.x, st.y);
   const t = ci >= 0 ? sim.titles?.[`c:${countyKey(env, ci)}`] : undefined;
   const realm = sim.clans.find((q) => q.id === (t?.clan ?? st.clan))?.realm;
   const lord = !royal && t && t.holder >= 0 ? sim.lords?.find((l) => l.id === t.holder) : undefined;
@@ -492,7 +492,7 @@ export function payWorks(sim: SimState, env: Env, st: Settlement, taken: Map<Set
 /** A toll taken at a market of the realm (traders.ts): it goes to the lord of the market's county, or the crown. */
 export function payToll(sim: SimState, env: Env, st: Settlement, worth: number): void {
   if (!env.pmap || worth <= 0) return;
-  const ci = countyAt(env.pmap, st.x, st.y);
+  const ci = countyNear(env.pmap, st.x, st.y);
   const t = ci >= 0 ? sim.titles?.[`c:${countyKey(env, ci)}`] : undefined;
   const lord = t && t.holder >= 0 ? sim.lords?.find((l) => l.id === t.holder) : undefined;
   if (lord) lord.wealth += worth;

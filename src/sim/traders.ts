@@ -1,4 +1,4 @@
-import { countyAt } from '../core/counties';
+import { countyAt, countyNear } from '../core/counties';
 import { note } from './culture';
 import { noteBetween } from './cultureChange';
 import { spotWay } from './countyroads';
@@ -297,7 +297,7 @@ function buyFrom(c: TradeContext, s: Stop, id: string, units: number, price: num
 }
 /** A settlement's county key ('' outside any county). */
 const countyKeyOf = (c: TradeContext, st: Settlement) => {
-  const ci = c.env.pmap ? countyAt(c.env.pmap, st.x, st.y) : -1;
+  const ci = c.env.pmap ? countyNear(c.env.pmap, st.x, st.y) : -1;
   return ci >= 0 ? countyKey(c.env, ci) : '';
 };
 

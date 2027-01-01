@@ -2,7 +2,7 @@ import type { Library } from '../core/library';
 import type { Env } from './env';
 import { holderOf, provAt } from './land';
 import { manaNow } from './mana';
-import type { Settlement, SimState } from './state';
+import type { SimState } from './state';
 import { knows } from './tech';
 
 /**
@@ -287,6 +287,3 @@ export function riftPull(sim: SimState, dist: (ax: number, ay: number, bx: numbe
 
 /** A spring from a rift near a place (fresh water to live by). */
 export const riftSpringNear = (sim: SimState, dist: (ax: number, ay: number, bx: number, by: number) => number, x: number, y: number) => (sim.rifts ?? []).some((r) => r.water && dist(r.x, r.y, x, y) < 60);
-
-/** The rifts a settlement works or could reach (for its card). */
-export const riftsOf = (sim: SimState, st: Settlement, dist: (ax: number, ay: number, bx: number, by: number) => number) => (sim.rifts ?? []).filter((r) => r.holder === st.clan && dist(r.x, r.y, st.x, st.y) < 350);

@@ -4,8 +4,9 @@ import { defaultLibrary } from '../src/core/libstore';
 import type { Library } from '../src/core/library';
 import { brushDefaults, type BrushId, type Stroke, type Surface } from '../src/core/paint';
 import { defaultSettings } from '../src/core/settings';
-import { CART_KM, catchmentYear, DEAL, deliverMonth, LAND_KM, landKmOf, reachOf, RENT, ROAD_KM, surplusGoesTo, type CatchmentContext } from '../src/sim/catchment';
+import { CART_KM, catchmentYear, DEAL, rentMonth, LAND_KM, landKmOf, reachOf, RENT, ROAD_KM, surplusGoesTo, type CatchmentContext } from '../src/sim/catchment';
 import { cropYear, newEconomy, PROVISIONS } from '../src/sim/economy';
+import { countryMonth } from '../src/sim/ledger';
 import { buildEnv, landCell, type Env } from '../src/sim/env';
 import { ALL_FOOD_TECH, foodTechFrom } from '../src/sim/food';
 import { provAt } from '../src/sim/land';
@@ -151,20 +152,33 @@ describe('catchments and food competition (settlements and population, step 4)',
     catchmentYear({ ...cctx(sim, lean), lords: (p) => (p === p0 ? { share: 0.15, toCapital: 0, seat, capital: null } : null) });
     const k = env.prov.cells[env.prov.start[p0]];
     expect(lean.farm[k]).toBeLessThan(1);
-    // The market is paid for in goods: a town with nothing to spare gets only its rent.
+    // Rent comes in free; the market is bought through the county market, paid for in goods, then
+    // coin: a town with nothing to spare and no coin gets only its rent.
+    const month = () => {
+      rentMonth(seat);
+      countryMonth(sim, env, () => 1);
+    };
     seat.imports = { rations: 300, from: [], rent: 100, market: 200 };
     seat.economy = newEconomy(2000, 1, 3);
+    seat.economy.wealth = 0;
     const before = seat.economy.stores[PROVISIONS];
-    deliverMonth(env, seat, 1);
+    month();
     expect(seat.economy.stores[PROVISIONS] - before).toBeCloseTo(100, 3);
     // With wares to sell it buys it all, and the wares go to the country.
     const ware = env.resInfo.find((r) => !r.food && r.category === 'Metal')!.id;
     seat.economy.stores[ware] = 5000;
     const had = seat.economy.stores[PROVISIONS];
-    deliverMonth(env, seat, 1);
+    month();
     expect(seat.economy.stores[PROVISIONS] - had).toBeCloseTo(300, 3);
     expect(seat.economy.stores[ware]).toBeLessThan(5000);
     expect(seat.imports.bought).toBeCloseTo(200, 3);
+    // With coin and no wares it pays in coin.
+    seat.economy.stores[ware] = 0;
+    seat.economy.wealth = 1000;
+    const had2 = seat.economy.stores[PROVISIONS];
+    month();
+    expect(seat.economy.stores[PROVISIONS] - had2).toBeCloseTo(300, 3);
+    expect(seat.economy.wealth).toBeCloseTo(800, 3);
   });
 
   it('lets a town on the water buy grain beyond its own need, to deal in; a failed harvest leaves less', () => {

@@ -201,10 +201,6 @@ function relation(sim: SimState, a: number, b: number): RealmRelation {
 
 export const activeWars = (sim: SimState) => (sim.wars ?? []).filter((w) => w.ended === undefined);
 export const sideOf = (w: War, clan: number): 'attackers' | 'defenders' | null => (w.attackers.includes(clan) ? 'attackers' : w.defenders.includes(clan) ? 'defenders' : null);
-/** The war two realms are fighting on opposite sides, if any. */
-export function warBetween(sim: SimState, a: number, b: number): War | undefined {
-  return activeWars(sim).find((w) => (w.attackers.includes(a) && w.defenders.includes(b)) || (w.attackers.includes(b) && w.defenders.includes(a)));
-}
 /** Every realm a realm is at war with. */
 export function enemiesOf(sim: SimState, clan: number): Set<number> {
   const out = new Set<number>();

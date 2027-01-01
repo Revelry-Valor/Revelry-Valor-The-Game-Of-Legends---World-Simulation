@@ -1,4 +1,4 @@
-import { countiesOf, countyAt } from '../core/counties';
+import { countiesOf, countyNear } from '../core/counties';
 import type { Library } from '../core/library';
 import { chainOf, lordTitle, NATURES, rankOf, titleName, topRank } from './court';
 import { countyUse, settlementMakes } from './countyroom';
@@ -47,7 +47,7 @@ export function tagEvent(sim: SimState, env: Env | undefined, e: SimEvent): void
   e.kind = kindOf(e.text);
   if (isMajor(e.text)) e.major = true;
   if (!env?.pmap || e.x === undefined || e.y === undefined) return;
-  const ci = countyAt(env.pmap, e.x, e.y);
+  const ci = countyNear(env.pmap, e.x, e.y);
   if (ci < 0) return;
   e.county = countyKey(env, ci);
   const clan = holderOf(sim, countiesOf(env.pmap).counties[ci].province);
@@ -152,7 +152,7 @@ export function settlementStory(sim: SimState, env: Env, lib: Library, st: Settl
   if (!st.ruined) {
     const chain = chainOf(sim, lib, st);
     if (env.pmap && !st.layer) {
-      const ci = countyAt(env.pmap, st.x, st.y);
+      const ci = countyNear(env.pmap, st.x, st.y);
       const key = ci >= 0 ? `c:${countyKey(env, ci)}` : '';
       const cname = key && sim.titles?.[key] ? titleName(sim, env, key) : 'its county';
       if (chain.length) out.push(`It stands in ${cname}, held by ${chain.map((c) => c.title).join(', under ')}.`);
@@ -210,7 +210,8 @@ export function countyStory(sim: SimState, env: Env, lib: Library, ci: number): 
   const gate = book?.gate !== undefined ? sim.settlements.find((q) => q.id === book.gate) : undefined;
   if (book) {
     const roads = gate ? (sim.tradeRoutes ?? []).filter((r) => r.stops.includes(gate.id)) : [];
-    out.push(`${gate ? `Its market is at ${gate.name}, on the road. ` : ''}${book.deals.length} deal${book.deals.length === 1 ? '' : 's'} stand between its settlements; the county has taken ${Math.round(book.wealth).toLocaleString()} in fees.${roads.length ? ` It trades by ${list(roads.slice(0, 3).map((r) => r.name))}.` : ''}${Object.keys(book.short).length ? ` It has gone short of ${list(Object.keys(book.short))}.` : ''}`);
+    const bought = towns.reduce((m, t) => m + (t.imports?.boughtLast ?? 0), 0);
+    out.push(`${gate ? `Its market is at ${gate.name}, on the road. ` : ''}${book.deals.length} deal${book.deals.length === 1 ? '' : 's'} stand between its settlements; the county has taken ${Math.round(book.wealth).toLocaleString()} in fees.${roads.length ? ` It trades by ${list(roads.slice(0, 3).map((r) => r.name))}.` : ''}${bought > 0 ? ` Its towns buy about ${Math.round(bought / 12).toLocaleString()} people's food a month from the country at market.` : ''}${Object.keys(book.short).length ? ` It has gone short of ${list(Object.keys(book.short))}.` : ''}`);
   }
   const made: Record<string, number> = {};
   for (const q of towns) for (const [id, v] of Object.entries(settlementMakes(q))) made[id] = (made[id] ?? 0) + v * baseWorth(env, id);

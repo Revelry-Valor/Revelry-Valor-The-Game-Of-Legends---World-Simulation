@@ -197,11 +197,6 @@ export function placeAtLatitude(s: WorldSettings, centre: number): number {
   return c + half;
 }
 
-/** The planet radius the climate uses (km). */
-export function climateRadiusKm(s: WorldSettings): number {
-  return planetRadiusKm(s);
-}
-
 /** Surface area of the world's planet and of the map (km²). */
 export function planetAreaKm2(s: WorldSettings): number {
   const r = planetRadiusKm(s);

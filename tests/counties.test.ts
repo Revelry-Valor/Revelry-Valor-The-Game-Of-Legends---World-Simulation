@@ -10,7 +10,7 @@ import type { Library } from '../src/core/library';
 import { buildEnv, type Env } from '../src/sim/env';
 import { addDawnCity, makeRoom, newSim, raceInfo } from '../src/sim/sim';
 import { countyProduction, countyUse, roomOfTier, settlementMakes, spotFor } from '../src/sim/countyroom';
-import { countyKey, countyQuarter, countyTowns, dealsMonth, gatesOf, MARKET_FEE } from '../src/sim/ledger';
+import { countryMonth, countyKey, countyOf, countyQuarter, countyTowns, dealsMonth, gatesOf, MARKET_FEE } from '../src/sim/ledger';
 import type { TradeContext } from '../src/sim/trade';
 import { capacityOf, traderWhere, tradersMonth, tradersQuarter } from '../src/sim/traders';
 import { countyNeighbours, countyRoads, countySeats, countyWalkLinks, spotWay } from '../src/sim/countyroads';
@@ -500,6 +500,21 @@ describe('trade between counties: markets on the road, trade roads and traders (
       tradersQuarter(c);
     }
     expect(sim.traders!.filter((q) => q.home === t.home).length).toBeLessThanOrEqual(3);
+  });
+
+  it('sells the country\u2019s food to a town through its county market, the county taking its tenth', () => {
+    const { sim, g1, c } = world();
+    quarters(c, 1);
+    const key = countyKey(env, countyOf(env, g1));
+    const book = (sim.ledger![key] ??= { wealth: 0, deals: [], short: {} });
+    const fees = book.wealth;
+    g1.imports = { rations: 50, from: [], rent: 0, market: 50 };
+    for (const id of Object.keys(g1.economy!.stores)) g1.economy!.stores[id] = 0;
+    g1.economy!.wealth = 1000;
+    countryMonth(sim, env, () => 1);
+    expect(g1.imports.bought).toBeCloseTo(50, 3);
+    expect(g1.economy!.wealth).toBeCloseTo(950, 3);
+    expect(book.wealth - fees).toBeCloseTo(5, 3);
   });
 
   it('trades nothing with a realm under embargo', () => {

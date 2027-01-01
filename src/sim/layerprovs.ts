@@ -40,12 +40,6 @@ export function layerProvAt(m: LayerProvMap, x: number, y: number): number {
   return m.label[j * g.w + i];
 }
 
-/** The province of its layer a town stands in (index), or −1. */
-export function townProv(provs: LayerProvs | undefined, st: Settlement): number {
-  const m = st.layer ? provs?.[st.layer] : undefined;
-  return m ? layerProvAt(m, st.x, st.y) : -1;
-}
-
 /**
  * Who holds each province of the other layers (by province id), worked out again each year from
  * the towns there: each town reaches out province to province over holdable ground, as far as its

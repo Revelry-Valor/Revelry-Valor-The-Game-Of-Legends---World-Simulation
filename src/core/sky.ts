@@ -28,7 +28,6 @@ export const SKY_COVER_NAMES: Record<SkyCover, string> = { meadow: 'Sky meadow',
 const layerOf = (st: Stroke): SkyLayer => st.sky ?? 1;
 /** A sky layer's id among the world's layers: the canopy for 0. */
 export const skyLayerId = (l: SkyLayer): 'canopy' | 'sky1' | 'sky2' | 'sky3' => (l === 0 ? 'canopy' : (`sky${l}` as 'sky1'));
-export const skyLayerName = (l: SkyLayer): string => (l === 0 ? 'the canopy' : `sky layer ${l}`);
 
 export interface SkyIsland {
   /** Its first stroke's id (stays the same as the island grows). */

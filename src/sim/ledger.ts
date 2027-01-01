@@ -1,10 +1,11 @@
-import { countiesOf, countyAt } from '../core/counties';
+import { countiesOf, countyNear } from '../core/counties';
 import { countyUse } from './countyroom';
-import { isFood, NEEDS, resInfoOf } from './economy';
+import { FOOD_WORTH, STOCK_MONTHS } from './catchment';
+import { isFood, NEEDS, PROVISIONS, resInfoOf } from './economy';
 import { landCell, type Env } from './env';
 import type { ResInfo } from './env';
 import type { Settlement, SimState } from './state';
-import { baseWorth } from './trade';
+import { baseWorth, spareAll } from './trade';
 
 /**
  * The county ledger and market (REDESIGN.md, "Counties", step 4, stage 1).
@@ -95,6 +96,50 @@ export function dealsMonth(sim: SimState): void {
       book.wealth += worth * MARKET_FEE;
       return true;
     });
+  }
+}
+
+/**
+ * Each month, the country's food at market (the market half of each town's catchment, catchment.ts):
+ * a town buys what the country offers it, only to keep its stores at half a year's food (a grain
+ * town a year's). It pays in the goods it can spare, at its own prices (the country taking no more
+ * than half of what it can spare of any one thing), then in coin; it gets only what it can pay for.
+ * Its county takes a tenth of the worth. What it bought and paid are kept with its imports.
+ */
+export function countryMonth(sim: SimState, env: Env, need: (st: Settlement) => number): void {
+  for (const st of sim.settlements) {
+    const im = st.imports;
+    const e = st.economy;
+    if (!im?.market || !e || st.ruined) continue;
+    const S = e.stores;
+    let food = 0;
+    for (const [id, v] of Object.entries(S)) if (isFood(env, id)) food += v;
+    const per = Math.max(1, st.pop * need(st));
+    const offered = Math.min(im.market, Math.max(0, per * (im.deal ? STOCK_MONTHS * 2 : STOCK_MONTHS) - food));
+    if (offered <= 0) continue;
+    const spare = spareAll(env, st, need(st));
+    const goods: [string, number][] = [];
+    let worth = 0;
+    for (const [id, v] of Object.entries(spare)) {
+      if (isFood(env, id) || v <= 0) continue;
+      goods.push([id, v * 0.5]);
+      worth += v * 0.5 * (e.prices?.[id] ?? baseWorth(env, id));
+    }
+    const coin = Math.max(0, e.wealth ?? 0);
+    const due = offered * FOOD_WORTH;
+    const inGoods = Math.min(due, worth);
+    const inCoin = Math.min(due - inGoods, coin);
+    const pay = inGoods + inCoin;
+    if (pay <= 0) continue;
+    if (inGoods > 0) for (const [id, v] of goods) S[id] = Math.max(0, (S[id] ?? 0) - (v * inGoods) / worth);
+    if (inCoin > 0) e.wealth = coin - inCoin;
+    const bought = pay / FOOD_WORTH;
+    S[PROVISIONS] = (S[PROVISIONS] ?? 0) + bought;
+    im.bought = (im.bought ?? 0) + bought;
+    im.paid = (im.paid ?? 0) + pay;
+    const ci = !st.layer ? countyOf(env, st) : -1;
+    const book = ci >= 0 ? sim.ledger?.[countyKey(env, ci)] : undefined;
+    if (book) book.wealth += pay * MARKET_FEE;
   }
 }
 
@@ -207,7 +252,7 @@ export function countyQuarter(sim: SimState, env: Env, need: (st: Settlement) =>
 
 /** The county a settlement stands in (−1 none). */
 export function countyOf(env: Env, st: Settlement): number {
-  return env.pmap ? countyAt(env.pmap, st.x, st.y) : -1;
+  return env.pmap ? countyNear(env.pmap, st.x, st.y) : -1;
 }
 
 /** Each county's settlements on the surface standing on their own (not joined to another), by county. */
@@ -216,7 +261,7 @@ export function countyTowns(sim: SimState, env: Env): Map<number, Settlement[]> 
   if (!env.pmap) return out;
   for (const st of sim.settlements) {
     if (st.ruined || !st.economy || st.partOf !== undefined || st.layer) continue;
-    const c = countyAt(env.pmap, st.x, st.y);
+    const c = countyNear(env.pmap, st.x, st.y);
     if (c < 0) continue;
     const l = out.get(c);
     if (l) l.push(st);
