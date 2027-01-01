@@ -589,6 +589,8 @@ function fillPlace(env: Env, ri: RaceInfo, A: { score: Float32Array; climate: Fl
  * one or two homelands, a clan for every few tribes.
  */
 export function placeStart(sim: SimState, env: Env, lib: Library, setup: SetupRow[], zone?: Int8Array): void {
+  // The dawn cities' names, kept when they are placed again (as they are now, renamed or not).
+  const names = new Map(sim.settlements.filter((q) => q.kind === 'dawn').map((q) => [q.holyTo[0] ?? q.race, q.name]));
   sim.tribes = [];
   sim.settlements = [];
   sim.grudges = [];
@@ -647,7 +649,15 @@ export function placeStart(sim: SimState, env: Env, lib: Library, setup: SetupRo
     taken.push({ x: hx, y: hy });
     // The dawn city: where the race woke, on the best ground of its homeland.
     const clansBefore = sim.clans.length;
-    if (start !== 'tribes') addDawnCity(sim, env, lib, race, hx, hy, row.cityPop ?? 800, row.techs ?? []);
+    if (start !== 'tribes') {
+      const city = addDawnCity(sim, env, lib, race, hx, hy, row.cityPop ?? 800, row.techs ?? []);
+      const kept = sim.setup.find((r) => r.race === race);
+      if (city) {
+        const name = names.get(race) ?? row.cityName;
+        if (name) city.name = name;
+        if (kept) kept.cityName = city.name;
+      }
+    }
     const ring = start === 'both' ? ri.range * 3 : 0;
     // Its tribes around it, a clan for every three or four.
     let clan = -1;

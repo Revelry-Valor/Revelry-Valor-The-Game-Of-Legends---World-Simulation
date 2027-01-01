@@ -869,6 +869,8 @@ export interface SetupRow {
   techs?: string[];
   /** Where its dawn city was placed by hand (km), kept when the rest is placed again automatically. */
   cityAt?: { x: number; y: number };
+  /** Its dawn city's name, kept when it is placed again (or the peoples are started over). */
+  cityName?: string;
 }
 
 export const yearOf = (day: number) => Math.floor(day / DAYS_PER_YEAR) + 1;

@@ -265,6 +265,21 @@ describe('dawn cities on settlement spots', () => {
     }
   });
 
+  it('keeps a dawn city\u2019s name when it is placed again, or the peoples started over', () => {
+    const sim = newSim(env, 5);
+    const rows = [{ race: human(), tribes: 2, start: 'both' as const, cityPop: 800 }];
+    placeStart(sim, env, lib, rows);
+    const first = sim.settlements.find((q) => q.kind === 'dawn')!;
+    first.name = 'Dawnhold';
+    sim.seed = 99;
+    placeStart(sim, env, lib, rows);
+    expect(sim.settlements.find((q) => q.kind === 'dawn')!.name).toBe('Dawnhold');
+    // Started over (the setup kept): still its name.
+    const again = newSim(env, 7);
+    placeStart(again, env, lib, sim.setup);
+    expect(again.settlements.find((q) => q.kind === 'dawn')!.name).toBe('Dawnhold');
+  });
+
   it('moves a settlement by hand onto the nearest free spot, never onto another\u2019s', () => {
     const c = countiesOf(pm).counties.find((q) => q.room >= 4 && Math.abs(q.x - 1500) < 500)!;
     const sim = newSim(env, 5);

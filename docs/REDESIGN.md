@@ -1833,6 +1833,7 @@ On the stand-in world over 220 years, against the same world at step 4: 688 sett
 
 - **Placed automatically on a spot.** A race's dawn city is no longer put on a random point among the best ground and then moved to the nearest spot. Every settlement spot of every county is rated for the race (as the land was), and the city goes on one of the best, away from other peoples' homelands. Its tribes camp round it as before. (Without counties, the best points of the land, as before.)
 - **Placed by hand.** Each race that begins with a dawn city has a "Place by hand" button in its row: press it, click the map, and the city goes on the nearest free spot there. The map tool then goes back to selecting. The place is kept with the race's setup, so "Place again automatically" leaves that city where it was put and places the rest round it. The row says "Placed by hand", with a link to let it be placed automatically again. Dragging a dawn city while setting up counts as placing it by hand.
+- **Its name kept.** Placing again keeps each dawn city's name (as it is then, renamed or not). The name is kept with the race's setup too, so it carries over when the peoples are started over.
 - **Moved by hand onto a spot.** A surface settlement dragged or placed by hand goes onto the nearest free spot of the county where it is dropped: never onto a spot another settlement or farm village holds, unless the county has no free spot left.
 
 
