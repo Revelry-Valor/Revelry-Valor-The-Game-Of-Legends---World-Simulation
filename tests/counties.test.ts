@@ -8,7 +8,7 @@ const SQ_KM_PER_SQ_MI = 2.589988;
 import { defaultLibrary } from '../src/core/libstore';
 import type { Library } from '../src/core/library';
 import { buildEnv, type Env } from '../src/sim/env';
-import { addDawnCity, makeRoom, newSim, raceInfo } from '../src/sim/sim';
+import { addDawnCity, makeRoom, moveSettlement, newSim, placeStart, raceInfo } from '../src/sim/sim';
 import { countyProduction, countyUse, roomOfTier, settlementMakes, spotFor } from '../src/sim/countyroom';
 import { countryMonth, countyKey, countyOf, countyQuarter, countyTowns, dealsMonth, gatesOf, MARKET_FEE } from '../src/sim/ledger';
 import type { TradeContext } from '../src/sim/trade';
@@ -232,6 +232,53 @@ describe('settlements on county spots, limited by room (step 2)', () => {
     expect(makeRoom(sim, env, big, 5)).toBe(true);
     expect(sim.settlements.filter((q) => !q.ruined)).toEqual([big]);
     expect(Object.values(sim.sites!).flat()).toHaveLength(0);
+  });
+});
+
+describe('dawn cities on settlement spots', () => {
+  let env: Env;
+  let lib: Library;
+  beforeAll(() => {
+    lib = defaultLibrary();
+    env = buildEnv(computeClimate(surface, settings), lib, surface, pm);
+  }, 120000);
+  const human = () => lib.species.find((s) => s.name === 'Human')!.races[0].id;
+  const isSpot = (x: number, y: number) => countiesOf(pm).counties.some((c) => c.spots.some((v, i) => i % 2 === 0 && v === x && c.spots[i + 1] === y));
+
+  it('places a dawn city automatically on one of the best settlement spots for its race', () => {
+    const sim = newSim(env, 5);
+    placeStart(sim, env, lib, [{ race: human(), tribes: 3, start: 'both', cityPop: 800 }]);
+    const city = sim.settlements.find((q) => q.kind === 'dawn')!;
+    expect(city).toBeDefined();
+    expect(isSpot(city.x, city.y)).toBe(true);
+    expect(sim.tribes.length).toBeGreaterThan(0);
+  });
+
+  it('keeps a dawn city placed by hand where it was put when the rest is placed again', () => {
+    const c = countiesOf(pm).counties.find((q) => q.room >= 4 && Math.abs(q.x - 1500) < 500)!;
+    const at = { x: c.spots[2], y: c.spots[3] };
+    for (const seed of [5, 6]) {
+      const sim = newSim(env, seed);
+      placeStart(sim, env, lib, [{ race: human(), tribes: 3, start: 'both', cityPop: 800, cityAt: at }]);
+      const city = sim.settlements.find((q) => q.kind === 'dawn')!;
+      expect([city.x, city.y]).toEqual([at.x, at.y]);
+    }
+  });
+
+  it('moves a settlement by hand onto the nearest free spot, never onto another\u2019s', () => {
+    const c = countiesOf(pm).counties.find((q) => q.room >= 4 && Math.abs(q.x - 1500) < 500)!;
+    const sim = newSim(env, 5);
+    const a = addDawnCity(sim, env, lib, human(), c.spots[0], c.spots[1], 300)!;
+    const elf = lib.species.find((s) => s.name === 'Elf')!.races[0].id;
+    const b = addDawnCity(sim, env, lib, elf, c.spots[2] + 1, c.spots[3] - 1, 300)!;
+    expect([b.x, b.y]).toEqual([c.spots[2], c.spots[3]]);
+    // Dragged right onto the first one's spot: it goes to the nearest free one instead.
+    moveSettlement(sim, env, lib, b.id, a.x, a.y);
+    expect([b.x, b.y]).not.toEqual([a.x, a.y]);
+    expect(isSpot(b.x, b.y)).toBe(true);
+    // Dropped between spots: onto one.
+    moveSettlement(sim, env, lib, a.id, (c.spots[0] + c.spots[4]) / 2 + 0.3, (c.spots[1] + c.spots[5]) / 2 + 0.3);
+    expect(isSpot(a.x, a.y)).toBe(true);
   });
 });
 

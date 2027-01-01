@@ -97,6 +97,34 @@ export function spotFor(sim: SimState, env: Env, x: number, y: number, anyRoom =
   return i < 0 ? null : { x: county.spots[2 * i], y: county.spots[2 * i + 1], county: c };
 }
 
+/**
+ * The spot a settlement placed or moved by hand goes to: the nearest free spot of the county
+ * there (spots held by other settlements and farm villages are taken; its own, if it is being
+ * moved, is free), else the nearest spot whatever stands on it. Null where there is no county.
+ */
+export function spotNear(sim: SimState, env: Env, x: number, y: number, except?: Settlement): { x: number; y: number; county: number } | null {
+  const u = countyUse(except ? { ...sim, settlements: sim.settlements.filter((q) => q !== except) } : sim, env);
+  if (!u || !env.pmap) return null;
+  const c = countyNear(env.pmap, x, y);
+  if (c < 0) return null;
+  const county = u.cm.counties[c];
+  let i = nearestSpot(u.cm, c, x, y, u.use[c].taken);
+  if (i < 0) i = nearestSpot(u.cm, c, x, y);
+  return i < 0 ? null : { x: county.spots[2 * i], y: county.spots[2 * i + 1], county: c };
+}
+
+/**
+ * Every county's spots (km), for choosing where a people's dawn city stands when placed
+ * automatically. Empty without counties.
+ */
+export function allSpots(env: Env): { x: number; y: number }[] {
+  const cm = countyMapOf(env);
+  if (!cm) return [];
+  const out: { x: number; y: number }[] = [];
+  for (const c of cm.counties) for (let i = 0; i < c.spots.length / 2; i++) out.push({ x: c.spots[2 * i], y: c.spots[2 * i + 1] });
+  return out;
+}
+
 /** What a settlement produces in a year, by resource id: what it made last month (twelve times over) and its harvest. */
 export function settlementMakes(st: Settlement): Record<string, number> {
   const out: Record<string, number> = {};

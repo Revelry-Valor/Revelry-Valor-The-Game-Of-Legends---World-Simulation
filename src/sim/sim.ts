@@ -12,7 +12,7 @@ import { manaYear } from './mana';
 import { holdYear, type Presence } from './holding';
 import { PATH_WEAR, villagePaths } from './roads';
 import { blendYear, subracesYear } from './subraces';
-import { countyUse, roomOfTier, spotFor } from './countyroom';
+import { allSpots, countyUse, roomOfTier, spotFor, spotNear } from './countyroom';
 import { countyNear } from '../core/counties';
 import { bindProvinces, claimNear, heldArea, holderOf, provAt, provinceSpan, provincesNear, setHolder, tidyProvinces, transferAll, useProvinces } from './land';
 import { landCell, PLANT_K, type Env, type ResInfo } from './env';
@@ -616,19 +616,34 @@ export function placeStart(sim: SimState, env: Env, lib: Library, setup: SetupRo
     const tribes = start === 'dawn' ? 0 : row.tribes;
     const ri = raceInfo(lib, race);
     if (!ri || (tribes <= 0 && start === 'tribes')) continue;
-    const scores: { k: number; s: number }[] = [];
-    for (let k = 0; k < env.n; k++) {
-      const s = liveScore(env, ri, k, zone ? { zone } : undefined);
-      if (s > 0) scores.push({ k, s });
+    // Its homeland: where its dawn city was placed by hand; else among the best places for it (with
+    // counties, the best of their settlement spots; without, of the land's points), away from other
+    // peoples' homelands.
+    let hx: number;
+    let hy: number;
+    const byHand = start !== 'tribes' ? row.cityAt : undefined;
+    if (byHand) ({ x: hx, y: hy } = byHand);
+    else {
+      const places: { x: number; y: number; s: number }[] = [];
+      const spots = allSpots(env);
+      if (spots.length) {
+        for (const p of spots) {
+          const k = landCell(env, p.x, p.y);
+          const s = k >= 0 ? liveScore(env, ri, k, zone ? { zone } : undefined) : 0;
+          if (s > 0) places.push({ ...p, s });
+        }
+      } else
+        for (let k = 0; k < env.n; k++) {
+          const s = liveScore(env, ri, k, zone ? { zone } : undefined);
+          if (s > 0) places.push({ x: xOf(env, k), y: yOf(env, k), s });
+        }
+      if (!places.length) continue;
+      places.sort((a, b) => b.s - a.s);
+      const top = places.slice(0, Math.max(10, Math.floor(places.length * 0.05)));
+      let home = top[Math.floor(rand(sim) * top.length)];
+      for (let tries = 0; tries < 30 && taken.some((p) => dist(env, p.x, p.y, home.x, home.y) < 600); tries++) home = top[Math.floor(rand(sim) * top.length)];
+      ({ x: hx, y: hy } = home);
     }
-    if (!scores.length) continue;
-    scores.sort((a, b) => b.s - a.s);
-    // A homeland among the best places, away from other peoples' homelands.
-    const top = scores.slice(0, Math.max(10, Math.floor(scores.length * 0.05)));
-    let home = top[Math.floor(rand(sim) * top.length)];
-    for (let tries = 0; tries < 30 && taken.some((p) => dist(env, p.x, p.y, xOf(env, home.k), yOf(env, home.k)) < 600); tries++) home = top[Math.floor(rand(sim) * top.length)];
-    const hx = xOf(env, home.k);
-    const hy = yOf(env, home.k);
     taken.push({ x: hx, y: hy });
     // The dawn city: where the race woke, on the best ground of its homeland.
     const clansBefore = sim.clans.length;
@@ -705,10 +720,10 @@ export function addDawnCity(sim: SimState, env: Env, lib: Library, raceId: strin
   const ri = raceInfo(lib, raceId);
   if (!ri) return null;
   ({ x, y } = landPoint(env, x, y));
-  // On the nearest spot of its county (placed by hand: whatever the room; counties.ts).
-  const sp = spotFor(sim, env, x, y, true);
-  if (sp) ({ x, y } = sp);
   const old = sim.settlements.find((s) => s.kind === 'dawn' && s.holyTo.includes(raceId));
+  // On the nearest free spot of its county (whatever the room; counties.ts).
+  const sp = spotNear(sim, env, x, y, old);
+  if (sp) ({ x, y } = sp);
   if (old) {
     moveSettlement(sim, env, lib, old.id, x, y);
     old.pop = pop;
@@ -731,6 +746,9 @@ export function moveSettlement(sim: SimState, env: Env, lib: Library, id: number
   // Its old land is let go (while setting up), and the land round the new place taken.
   if (!sim.started) transferAll(sim, env, st.clan, -1);
   ({ x, y } = landPoint(env, x, y));
+  // On the surface: onto the nearest free spot of the county there (counties.ts).
+  const sp = !st.layer ? spotNear(sim, env, x, y, st) : null;
+  if (sp) ({ x, y } = sp);
   st.x = x;
   st.y = y;
   if (sim.started) {

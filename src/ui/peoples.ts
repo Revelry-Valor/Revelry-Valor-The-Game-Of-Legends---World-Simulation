@@ -145,6 +145,8 @@ export function createPeoples(d: PeoplesDeps): Peoples {
   let mode: 'select' | 'add' = 'select';
   let addRace = '';
   let addWhat: 'tribe' | 'dawn' | 'people' | 'lock' | 'cap' | 'culture' | 'faith' | 'language' = 'tribe';
+  /** A race's "Place by hand" button is waiting for a click on the map (for one dawn city, then back to selecting). */
+  let placeOnce = false;
   /** The make-up brush (stage 7): the culture (id), faith (id) or tongue (name) to paint, and the share of the wild folk it takes. */
   let addValue = '';
   let addShare = 1;
@@ -1459,8 +1461,15 @@ export function createPeoples(d: PeoplesDeps): Peoples {
           return true;
         }
         if (addWhat === 'dawn') {
-          const st = addDawnCity(s, env!, lib(), addRace, x, y, draft.get(addRace)?.cityPop ?? 800);
+          const row = draft.get(addRace);
+          const st = addDawnCity(s, env!, lib(), addRace, x, y, row?.cityPop ?? 800, row?.techs ?? []);
           if (st) {
+            // Kept where it was put when the rest is placed again automatically.
+            if (row && !s.started) row.cityAt = { x: st.x, y: st.y };
+            if (placeOnce) {
+              placeOnce = false;
+              mode = 'select';
+            }
             picked.settlement = st.id;
             landDirty = true;
             d.changed();
@@ -1526,8 +1535,12 @@ export function createPeoples(d: PeoplesDeps): Peoples {
         draggingCity = null;
         const k = cellOf(x, y);
         // On the painted land, right up to the coast (the climate's points are too coarse for that).
-        if (env!.landAt ? env!.landAt(x, y) : k >= 0 && env!.land[k]) moveSettlement(sim!, env!, lib(), st.id, x, y);
-        else {
+        if (env!.landAt ? env!.landAt(x, y) : k >= 0 && env!.land[k]) {
+          moveSettlement(sim!, env!, lib(), st.id, x, y);
+          // A dawn city moved while setting up: placed by hand from now on.
+          const row = st.kind === 'dawn' && !sim!.started ? draft.get(st.holyTo[0] ?? st.race) : undefined;
+          if (row) row.cityAt = { x: st.x, y: st.y };
+        } else {
           toast(st.kind === 'dawn' ? 'A dawn city stands on land.' : 'Settlements stand on land.');
           moveSettlement(sim!, env!, lib(), st.id, cityFrom.x, cityFrom.y);
         }
@@ -1936,6 +1949,26 @@ export function createPeoples(d: PeoplesDeps): Peoples {
                   ...([['tribes', 'Tribes'], ['dawn', 'Dawn city'], ['both', 'Dawn city and tribes']] as const).map(([v, l]) => h('option', { value: v, selected: start === v }, l)))),
                 start !== 'dawn' ? h('label', {}, num(row.tribes, 40, `Tribes of ${race.name}`, (v) => (row.tribes = v)), ' tribes') : null,
                 start !== 'tribes' ? h('label', {}, num(row.cityPop ?? 800, 20000, `People in the dawn city of the ${race.name}`, (v) => (row.cityPop = Math.max(30, v))), ' in the city') : null,
+                start !== 'tribes'
+                  ? h('div', {},
+                      h('button', {
+                        type: 'button',
+                        class: `ghost small${placeOnce && mode === 'add' && addWhat === 'dawn' && addRace === race.id ? ' on' : ''}`,
+                        title: 'Click the map where its dawn city stands: it goes on the nearest free settlement spot there',
+                        onclick: () => {
+                          placeOnce = true;
+                          mode = 'add';
+                          addWhat = 'dawn';
+                          addRace = race.id;
+                          render();
+                          toast(`Click the map where the dawn city of the ${raceName(race.id)} stands.`);
+                        },
+                      }, placeOnce && mode === 'add' && addWhat === 'dawn' && addRace === race.id ? 'Click the map…' : row.cityAt ? 'Move by hand' : 'Place by hand'),
+                      row.cityAt
+                        ? h('span', { class: 'muted' }, ' Placed by hand · ', h('span', { class: 'link', onclick: () => { delete row.cityAt; render(); } }, 'place it automatically'))
+                        : h('span', { class: 'muted' }, ' or placed automatically on one of the best settlement spots for it'),
+                    )
+                  : null,
                 startKnowledge(row),
                 h('div', { class: 'muted' }, startCultureText(race.id)),
               )

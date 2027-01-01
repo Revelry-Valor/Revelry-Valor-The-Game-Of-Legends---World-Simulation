@@ -867,6 +867,8 @@ export interface SetupRow {
   cityPop?: number;
   /** What its first tribes and dawn city know beyond survival. */
   techs?: string[];
+  /** Where its dawn city was placed by hand (km), kept when the rest is placed again automatically. */
+  cityAt?: { x: number; y: number };
 }
 
 export const yearOf = (day: number) => Math.floor(day / DAYS_PER_YEAR) + 1;
