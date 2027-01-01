@@ -1,7 +1,7 @@
 import { countyAt, countyNear } from '../core/counties';
 import { note } from './culture';
 import { noteBetween } from './cultureChange';
-import { spotWay } from './countyroads';
+import { spotVoyage } from './countyroads';
 import { payToll } from './court';
 import { isFood, NEEDS, resInfoOf } from './economy';
 import { countyKey, MARKET_FEE } from './ledger';
@@ -33,6 +33,11 @@ import { pathSpeed } from './ways';
 /** How far out a trader goes (days), and the share of a deal's worth a market of another realm takes as toll. */
 export const RANGE_DAYS = 25;
 export const TOLL = 0.05;
+/** Boats' speed (km a day) down a river and up it (poled, towed or sailed against the stream). */
+export const BOAT_DOWN_KM = 60;
+export const BOAT_UP_KM = 20;
+/** How much more a trader carries over the part of its road it goes by boat (a boat to every pack animal's load). */
+const BOAT_CARRY = 3;
 /** Days a trader spends at each stop. */
 const STOP_DAYS = 1;
 /** Prices further on must beat home's by this much to be worth the road. */
@@ -114,8 +119,11 @@ export function makeRoute(c: TradeContext, m: Markets, from: Settlement, to: Set
   const { sim, env } = c;
   const pm = env.pmap;
   if (!pm) return null;
-  const path = spotWay(sim, env, from.x, from.y, to.x, to.y);
-  if (!path || path.length < 2) return null;
+  // By boat along the rivers where the market opening the road knows how.
+  const boats = knows(c.lib, from, 'rafts') || knows(c.lib, from, 'sailing');
+  const way = spotVoyage(sim, env, from.x, from.y, to.x, to.y, boats);
+  if (!way || way.path.length < 2) return null;
+  const path = way.path;
   const stops = [from.id];
   for (const k of path) {
     const ci = countyAt(pm, env.x0 + (k % env.w) * env.step, env.y0 + Math.floor(k / env.w) * env.step);
@@ -134,15 +142,42 @@ export function makeRoute(c: TradeContext, m: Markets, from: Settlement, to: Set
   at[at.length - 1] = path.length - 1;
   at[0] = 0;
   const km = kmAlong(c, path);
-  return { id: sim.nextId++, stops, path, at, km: at.map((q) => Math.round(km[q] * 10) / 10), since: sim.day, worth: 0, name: `the road from ${from.name} to ${to.name}` };
+  const byBoat = way.boat.some((v) => v !== 0);
+  const kmBoat = byBoat ? way.boat.reduce((n, v, q) => n + (v ? km[q + 1] - km[q] : 0), 0) : 0;
+  const name = kmBoat > km[km.length - 1] * 0.5 ? `the river road from ${from.name} to ${to.name}` : `the road from ${from.name} to ${to.name}`;
+  return { id: sim.nextId++, stops, path, at, km: at.map((q) => Math.round(km[q] * 10) / 10), ...(byBoat ? { boat: way.boat } : {}), since: sim.day, worth: 0, name };
 }
 
-/** Days for a trader over a stretch of its road (faster on its tracks and roads). */
+/** How far of a trade road is by boat (km), all of it or between two of its points. */
+export function boatKm(env: TradeContext['env'], r: TradeRoute, from = 0, to = r.path.length - 1): number {
+  if (!r.boat) return 0;
+  const km = kmAlong({ env } as TradeContext, r.path.slice(from, to + 1));
+  let n = 0;
+  for (let q = from; q < to; q++) if (r.boat[q]) n += km[q - from + 1] - km[q - from];
+  return n;
+}
+
+/** Days for a trader over a stretch of its road, from one stop to another (faster on its tracks and roads; by boat faster downstream, slower up). */
 function daysOver(c: TradeContext, r: TradeRoute, a: number, b: number, speed: number): number {
   const [i, j] = a < b ? [a, b] : [b, a];
   const cells = r.path.slice(r.at[i], r.at[j] + 1);
-  const km = Math.abs(r.km[j] - r.km[i]);
-  return km / Math.max(1, speed * pathSpeed(c.sim, cells, c.env.fresh));
+  if (!r.boat) return Math.abs(r.km[j] - r.km[i]) / Math.max(1, speed * pathSpeed(c.sim, cells, c.env.fresh));
+  // Step by step: over land as ever, by boat with the stream or against it.
+  const km = kmAlong(c, cells);
+  const fwd = a < b ? 1 : -1;
+  const land: number[] = [];
+  let landKm = 0;
+  let days = 0;
+  for (let q = 0; q + 1 < cells.length; q++) {
+    const m = r.boat[r.at[i] + q] ?? 0;
+    const dk = km[q + 1] - km[q];
+    if (!m) {
+      landKm += dk;
+      if (land[land.length - 1] !== cells[q]) land.push(cells[q]);
+      land.push(cells[q + 1]);
+    } else days += dk / (m * fwd > 0 ? BOAT_DOWN_KM : BOAT_UP_KM);
+  }
+  return days + (landKm > 0 ? landKm / Math.max(1, speed * pathSpeed(c.sim, land, c.env.fresh)) : 0);
 }
 
 /** A trader's speed (km a day): its people's, a little less loaded, more with pack animals. */
@@ -162,7 +197,9 @@ export function planRound(c: TradeContext, m: Markets, t: Trader, r: TradeRoute,
   t.legs = [];
   if (!home || h < 0) return;
   const speed = speedOf(c, t, home);
-  const cap = capacityOf(t);
+  // More by boat: as much more as the share of its road it goes by water.
+  const total = r.km[r.km.length - 1] || 1;
+  const cap = capacityOf(t) * (1 + (BOAT_CARRY - 1) * Math.min(1, boatKm(c.env, r) / total));
   const H = stopFor(home, home);
   // The stops it can reach this way, within its range.
   const ahead: { s: Stop; idx: number; day: number }[] = [];
@@ -237,7 +274,8 @@ export function planRound(c: TradeContext, m: Markets, t: Trader, r: TradeRoute,
   for (const [id, u] of Object.entries(cargo)) if (u >= 0.5) legs[0].buy[id] -= u;
   for (const id of Object.keys(legs[0].buy)) if (legs[0].buy[id] < 0.5) delete legs[0].buy[id];
   if (!legs.some((l, i) => i > 0 && Object.keys(l.sell).length)) return;
-  const roundDays = Math.max(4, Math.round(turn.day * 2 + STOP_DAYS));
+  // Out and back (by boat, back may be quicker or slower than out).
+  const roundDays = Math.max(4, Math.round(turn.day + daysOver(c, r, turn.idx, h, speed) + STOP_DAYS * Math.abs(turn.idx - h) + STOP_DAYS));
   if (Object.keys(back).length) legs.push({ stop: home.id, day: roundDays, buy: {}, sell: back });
   t.legs = legs;
   t.round = roundDays;
@@ -374,7 +412,8 @@ export function tradersMonth(c: TradeContext): void {
     const turn = t.turn ?? h;
     const [i0, i1] = r.at[h] < r.at[turn] ? [r.at[h], r.at[turn]] : [r.at[turn], r.at[h]];
     const wear = ((t.porters + t.animals) / 10) * 2 * f;
-    for (let i = i0; i <= i1; i++) sim.traffic[r.path[i]] += wear;
+    // (Not where it goes by boat.)
+    for (let i = i0; i <= i1; i++) if (!r.boat || !r.boat[i - 1] || !r.boat[i]) sim.traffic[r.path[i]] += wear;
     // The roads' records, stop to stop along the stretch it travels.
     const [s0, s1] = h < turn ? [h, turn] : [turn, h];
     for (let s = s0; s < s1; s++) {

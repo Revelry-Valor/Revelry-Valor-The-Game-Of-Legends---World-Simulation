@@ -480,6 +480,12 @@ The author's message: rivers had gaps where they met the sea and where they met 
 
   The network takes under a second to build (a quarter of a second before).
 
+**Built: river routes** (`core/spotnet.ts` `riverLinks`, `netRoute`; `sim/countyroads.ts` `spotVoyage`; `sim/traders.ts`).
+- Rivers too wide to wade (the "Rivers part provinces" width, 330 ft by default) carry boats. The spot network gains boat links: down each bank, each spot beside the river (and the port at its mouth) to the next one down it. Where a river runs into another, its last spot links to the next one down the other, on the bank it comes in from. A boat link's length is measured along the river, and it knows which way is downstream (the way the river was drawn).
+- Walkers, village paths and county roads never take a boat link. Traders may: a market that knows rafts or sailing opens its trade roads by water where that is quicker, counting a boat link at three quarters of its length (down and back up again against walking there and back).
+- On the way, boats go 60 km a day downstream and 20 km a day upstream. The rest of the road goes at the trader's walking pace, as before. A round is out and back, so a river road is quick one way and slow the other.
+- A trader carries up to three times as much on a river road, in proportion to the share of the road it goes by boat. Boats don't wear the land into trails. A road mostly by water is called "the river road from … to …", and its card shows how many of its miles are by river.
+
 **Lakes**
 - Placed by you, or created automatically by rifts and waterfalls. Rainfall never creates lakes on its own.
 

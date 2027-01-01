@@ -20,7 +20,7 @@ import { govOf, preferredGov, realmName, rulerTitle } from '../sim/nations';
 import { chainOf, lordTitle, NATURES, RATE_MAX, RATE_MIN, setLord, titleName, topRank } from '../sim/court';
 import { chronicle, countyStory, lordStory, settlementStory } from '../sim/chronicle';
 import { openChronicle, type ChronicleFocus } from './chronicle';
-import { capacityOf, routeFlows, traderWhere } from '../sim/traders';
+import { boatKm, capacityOf, routeFlows, traderWhere } from '../sim/traders';
 import { opinionText, opinionWord, PACT_NAMES, relationOf } from '../sim/politics';
 import { faithColour, faithOf, ORGANIZATION_WORDS, realmFaith } from '../sim/faith';
 import { activeWars, overlordOf, REASON_WORDS, sideOf, tributariesOf, tributeLordOf, TRIBUTE_CRUSHING, vassalsOf, warOutlook, type WarContext } from '../sim/wars';
@@ -454,7 +454,7 @@ export function peopleCards(cx: CardContext) {
       }
     const close = h('button', { type: 'button', class: 'ghost small', onclick: () => { picked.route = null; cx.render(); d.redraw(); } }, 'Close');
     return h('div', { class: 'tribe-card small route-card' },
-      h('div', {}, h('strong', {}, r.name.charAt(0).toUpperCase() + r.name.slice(1)), h('span', { class: 'muted' }, ` · since year ${yearOf(r.since)} · ${Math.round((r.km[r.km.length - 1] ?? 0) * 0.621)} miles · ${r.stops.length} stops`)),
+      h('div', {}, h('strong', {}, r.name.charAt(0).toUpperCase() + r.name.slice(1)), h('span', { class: 'muted' }, ` · since year ${yearOf(r.since)} · ${Math.round((r.km[r.km.length - 1] ?? 0) * 0.621)} miles${r.boat ? ` (${Math.round(boatKm(e, r) * 0.621)} by river)` : ''} · ${r.stops.length} stops`)),
       h('div', { class: 'muted' }, clans.length > 1 ? (treaties.length ? `Treaties: ${treaties.join('; ')}.` : 'No treaties between the realms along it: a market of another realm takes a toll of a twentieth.') : 'Within one realm: no tolls.'),
       h('div', { class: 'econ-head' }, 'Stops'),
       h('ul', { class: 'econ-list' }, ...r.stops.map((id) => {

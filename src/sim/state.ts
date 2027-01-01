@@ -523,6 +523,8 @@ export interface TradeRoute {
   path: number[];
   at: number[];
   km: number[];
+  /** By boat, each step of its way (REDESIGN.md, "River routes"): 0 over land, +1 downstream, −1 upstream (going toward the last stop). Absent with none by boat. */
+  boat?: number[];
   since: number;
   /** Worth traded on it lately (fading each quarter). */
   worth: number;

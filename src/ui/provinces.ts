@@ -179,6 +179,7 @@ export function createProvinces(d: ProvincesDeps): Provinces {
       netLines = new Path2D();
       netCrossings = new Path2D();
       for (let e = 0; e < net.a.length; e++) {
+        if (net.boat[e]) continue;
         const t = net.crossing[e] ? netCrossings : netLines;
         t.moveTo(net.x[net.a[e]], net.y[net.a[e]]);
         t.lineTo(net.x[net.b[e]], net.y[net.b[e]]);

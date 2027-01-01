@@ -214,8 +214,9 @@ export interface ProvinceMap {
   river?: Uint8Array;
   /** Rivers too wide to wade at each fine point (1). */
   ford?: Uint8Array;
-  /** The lines (km) of the rivers too wide to wade, over land: a way over one is a crossing. */
-  fordLines?: number[][];
+  /** The rivers too wide to wade, over land (their lines and widths, km, from source to mouth): a way over one is a
+   *  crossing, and boats go along them. */
+  fordCourses?: RiverCourse[];
 }
 
 export const OFF_MAP = -3;
@@ -844,7 +845,7 @@ function finish(st: Stage, cl: Climate, sizeMi: number, seaFactor: number, edits
     ...(edits.length ? { edits } : {}),
     ...(Object.keys(riverIds).length ? { riverIds } : {}),
   };
-  return { grid, wrapKm: g.wrapKm, label, provinces, borders, rings, saved, river: g.river, ford: g.ford, fordLines: (st.fords ?? []).map((c) => c.pts) };
+  return { grid, wrapKm: g.wrapKm, label, provinces, borders, rings, saved, river: g.river, ford: g.ford, fordCourses: st.fords ?? [] };
 }
 
 /** Zones smaller than about a fifth of a province join the zone they border most (see generateProvinces). */

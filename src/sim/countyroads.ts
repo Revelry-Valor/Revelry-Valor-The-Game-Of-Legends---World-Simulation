@@ -34,6 +34,13 @@ export function edgeWay(sim: SimState, env: Env, net: SpotNet, e: number): numbe
   const [a, b] = [net.a[e], net.b[e]];
   const cellAt = (x: number, y: number) => landCell(env, x, y);
   let cells: number[] = [];
+  const along = net.along.get(e);
+  if (along) {
+    // By boat: down the river's own line.
+    for (let q = 2; q < along.length; q += 2) for (const k of straightCells(env, along[q - 2], along[q - 1], along[q], along[q + 1], cellAt)) if (k >= 0 && cells[cells.length - 1] !== k) cells.push(k);
+    m.set(e, cells);
+    return cells;
+  }
   if (net.len[e] > env.step * 3) cells = findWay(sim, env, cellAt(net.x[a], net.y[a]), cellAt(net.x[b], net.y[b]))?.cells ?? [];
   if (!cells.length) cells = straightCells(env, net.x[a], net.y[a], net.x[b], net.y[b], cellAt);
   m.set(e, cells);
@@ -47,26 +54,41 @@ export function edgeWay(sim: SimState, env: Env, net: SpotNet, e: number): numbe
  * link joins them.
  */
 export function spotWay(sim: SimState, env: Env, ax: number, ay: number, bx: number, by: number): number[] | null {
+  return spotVoyage(sim, env, ax, ay, bx, by, false)?.path ?? null;
+}
+
+/**
+ * The way between two places over the spot network, by boat along the rivers too where `boats`
+ * (REDESIGN.md, "River routes"): its climate points, and for each step from one to the next, 0 over
+ * land, +1 by boat downstream, −1 by boat upstream (going from the first place to the second).
+ */
+export function spotVoyage(sim: SimState, env: Env, ax: number, ay: number, bx: number, by: number, boats: boolean): { path: number[]; boat: number[] } | null {
   const pm = env.pmap;
   if (!pm) return null;
   const net = spotNet(pm);
   const na = nodeNear(pm, net, ax, ay, countyNear(pm, ax, ay));
   const nb = nodeNear(pm, net, bx, by, countyNear(pm, bx, by));
-  const route = netRoute(net, na, nb);
+  const route = netRoute(net, na, nb, boats);
   if (!route) return null;
   const out: number[] = [];
-  const add = (cells: number[]) => {
-    for (const k of cells) if (k >= 0 && out[out.length - 1] !== k) out.push(k);
+  const boat: number[] = [];
+  const add = (cells: number[], mode: number) => {
+    for (const k of cells)
+      if (k >= 0 && out[out.length - 1] !== k) {
+        if (out.length) boat.push(mode);
+        out.push(k);
+      }
   };
-  add([landCell(env, ax, ay)]);
+  add([landCell(env, ax, ay)], 0);
   let at = na;
   for (const e of route) {
     const cells = edgeWay(sim, env, net, e);
-    add(net.a[e] === at ? cells : [...cells].reverse());
-    at = net.a[e] === at ? net.b[e] : net.a[e];
+    const fwd = net.a[e] === at;
+    add(fwd ? cells : [...cells].reverse(), net.boat[e] * (fwd ? 1 : -1));
+    at = fwd ? net.b[e] : net.a[e];
   }
-  add([landCell(env, bx, by)]);
-  return out;
+  add([landCell(env, bx, by)], 0);
+  return { path: out, boat };
 }
 
 /**

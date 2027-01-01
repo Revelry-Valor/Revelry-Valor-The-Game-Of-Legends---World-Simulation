@@ -1,5 +1,5 @@
 import { countiesOf, type SpotWater } from './counties';
-import type { ProvinceMap } from './provinces';
+import type { ProvinceMap, RiverCourse } from './provinces';
 
 /**
  * The path network over the settlement spots (REDESIGN.md, "Rivers, counties, spots, paths and
@@ -26,6 +26,13 @@ export interface SpotNet {
   crossing: Uint8Array;
   /** The links at each node. */
   links: number[][];
+  /**
+   * Links by boat along a river too wide to wade (REDESIGN.md, "River routes"): 0 a way over land;
+   * +1 by boat, downstream from a to b; −1 by boat, downstream from b to a. A boat link's length is
+   * along the river, and `along` holds the river's line (km) from a to b.
+   */
+  boat: Int8Array;
+  along: Map<number, number[]>;
 }
 
 /** A way via another spot this much longer than straight there (at most) is "on the way". */
@@ -112,7 +119,7 @@ export function spotNet(pm: ProvinceMap): SpotNet {
   };
   const rivers = riverRings(pm);
   // The rivers too wide to wade, as lines with their boxes.
-  const fords = (pm.fordLines ?? []).map((l) => {
+  const fords = (pm.fordCourses ?? []).map((c) => c.pts).map((l) => {
     const box: [number, number, number, number] = [Infinity, Infinity, -Infinity, -Infinity];
     for (let q = 0; q < l.length; q += 2) [box[0], box[1], box[2], box[3]] = [Math.min(box[0], l[q]), Math.min(box[1], l[q + 1]), Math.max(box[2], l[q]), Math.max(box[3], l[q + 1])];
     return { line: l, box };
@@ -262,6 +269,13 @@ export function spotNet(pm: ProvinceMap): SpotNet {
     link(pair[0], pair[1]);
     parent[find(pair[0])] = find(pair[1]);
   }
+  // ---- Boat links along the rivers too wide to wade (ordinary links above are all over land).
+  const landLinks = ea.length;
+  const boats = riverLinks(pm, x, y, water, d, dx, pm.fordCourses ?? []);
+  for (const bl of boats) {
+    ea.push(bl.a);
+    eb.push(bl.b);
+  }
   const E = ea.length;
   const net: SpotNet = {
     x,
@@ -271,14 +285,19 @@ export function spotNet(pm: ProvinceMap): SpotNet {
     first,
     a: Int32Array.from(ea),
     b: Int32Array.from(eb),
-    len: Float64Array.from(ea, (i, e) => d(i, eb[e])),
+    len: Float64Array.from(ea, (i, e) => (e < landLinks ? d(i, eb[e]) : boats[e - landLinks].len)),
     crossing: new Uint8Array(E),
     links: Array.from({ length: N }, () => []),
+    boat: new Int8Array(E),
+    along: new Map(),
   };
   for (let e = 0; e < E; e++) {
     net.links[ea[e]].push(e);
     net.links[eb[e]].push(e);
-    if (wayCached(ea[e], eb[e]) === 2 || overBig(ea[e], eb[e])) net.crossing[e] = 1;
+    if (e >= landLinks) {
+      net.boat[e] = boats[e - landLinks].down;
+      net.along.set(e, boats[e - landLinks].pts);
+    } else if (wayCached(ea[e], eb[e]) === 2 || overBig(ea[e], eb[e])) net.crossing[e] = 1;
   }
   cache.set(pm, net);
   return net;
@@ -299,8 +318,15 @@ export function nodeNear(pm: ProvinceMap, net: SpotNet, x: number, y: number, co
   return best < 0 && county >= 0 ? nodeNear(pm, net, x, y) : best;
 }
 
-/** The shortest way over the network between two nodes: the links it takes, in order (null if none joins them). */
-export function netRoute(net: SpotNet, from: number, to: number): number[] | null {
+/** Boats' speed against walking on a round trip (down and back up), for choosing a way by water. */
+export const BOAT_ROUND = 0.75;
+
+/**
+ * The shortest way over the network between two nodes: the links it takes, in order (null if none
+ * joins them). Over land only, unless `boats` (then along the rivers too, a boat link counted at
+ * `BOAT_ROUND` of its length).
+ */
+export function netRoute(net: SpotNet, from: number, to: number, boats = false): number[] | null {
   if (from < 0 || to < 0) return null;
   if (from === to) return [];
   const N = net.x.length;
@@ -309,7 +335,8 @@ export function netRoute(net: SpotNet, from: number, to: number): number[] | nul
   const open: [number, number][] = [[0, from]];
   const hx = net.x[to];
   const hy = net.y[to];
-  const h = (i: number) => Math.hypot(net.x[i] - hx, net.y[i] - hy) * 0.999;
+  const hf = boats ? BOAT_ROUND * 0.999 : 0.999;
+  const h = (i: number) => Math.hypot(net.x[i] - hx, net.y[i] - hy) * hf;
   const done = new Set<number>();
   while (open.length) {
     // The open node with the least cost (a small list: a linear search is enough).
@@ -323,9 +350,10 @@ export function netRoute(net: SpotNet, from: number, to: number): number[] | nul
     if (i === to) break;
     const gi = g.get(i)!;
     for (const e of net.links[i]) {
+      if (net.boat[e] && !boats) continue;
       const j = net.a[e] === i ? net.b[e] : net.a[e];
       if (done.has(j)) continue;
-      const gj = gi + net.len[e];
+      const gj = gi + net.len[e] * (net.boat[e] ? BOAT_ROUND : 1);
       if (gj < (g.get(j) ?? Infinity)) {
         g.set(j, gj);
         came.set(j, e);
@@ -342,6 +370,123 @@ export function netRoute(net: SpotNet, from: number, to: number): number[] | nul
     i = net.a[e] === i ? net.b[e] : net.a[e];
   }
   return out.reverse();
+}
+
+/**
+ * The boat links along the rivers too wide to wade: each river's spots (those beside its water, the
+ * banks and the port at its mouth) in order down it, each to the next; and where a river runs into
+ * another, its last spot to the next spot down the other from where they meet.
+ */
+function riverLinks(pm: ProvinceMap, x: Float64Array, y: Float64Array, water: string[], d: (i: number, j: number) => number, dx: (v: number) => number, courses: RiverCourse[]): { a: number; b: number; down: 1 | -1; len: number; pts: number[] }[] {
+  const out: { a: number; b: number; down: 1 | -1; len: number; pts: number[] }[] = [];
+  const reach = pm.grid.px * 1.2;
+  const N = x.length;
+  // Each course's length along it at each point.
+  const arc = courses.map((c) => {
+    const s = [0];
+    for (let q = 2; q < c.pts.length; q += 2) s.push(s[s.length - 1] + Math.hypot(dx(c.pts[q] - c.pts[q - 2]), c.pts[q + 1] - c.pts[q - 1]));
+    return s;
+  });
+  /** Where a point comes nearest a course: its distance beyond the water's edge, how far along, and its bank (+1 left, −1 right, going down). */
+  const onto = (ci: number, px: number, py: number) => {
+    const c = courses[ci];
+    let best = Infinity;
+    let at = 0;
+    let side = 1;
+    for (let q = 2; q < c.pts.length; q += 2) {
+      const ax = c.pts[q - 2];
+      const ay = c.pts[q - 1];
+      const ex = dx(c.pts[q] - ax);
+      const ey = c.pts[q + 1] - ay;
+      const L2 = ex * ex + ey * ey || 1e-9;
+      const vx = dx(px - ax);
+      const vy = py - ay;
+      const t = Math.max(0, Math.min(1, (vx * ex + vy * ey) / L2));
+      const dd = Math.hypot(vx - ex * t, vy - ey * t) - (c.widths[q / 2 - 1] + (c.widths[q / 2] - c.widths[q / 2 - 1]) * t) / 2;
+      if (dd < best) [best, at, side] = [dd, arc[ci][q / 2 - 1] + (arc[ci][q / 2] - arc[ci][q / 2 - 1]) * t, ex * vy - ey * vx >= 0 ? 1 : -1];
+    }
+    return { dist: best, at, side };
+  };
+  /** The course's line from one place along it to another (either way). */
+  const lineOf = (ci: number, s0: number, s1: number) => {
+    const c = courses[ci];
+    const s = arc[ci];
+    const pt = (v: number) => {
+      let q = 1;
+      while (q < s.length - 1 && s[q] < v) q++;
+      const t = s[q] > s[q - 1] ? Math.max(0, Math.min(1, (v - s[q - 1]) / (s[q] - s[q - 1]))) : 0;
+      return [c.pts[2 * q - 2] + dx(c.pts[2 * q] - c.pts[2 * q - 2]) * t, c.pts[2 * q - 1] + (c.pts[2 * q + 1] - c.pts[2 * q - 1]) * t];
+    };
+    const [lo, hi] = s0 < s1 ? [s0, s1] : [s1, s0];
+    const pts = [...pt(lo)];
+    for (let q = 0; q < s.length; q++) if (s[q] > lo && s[q] < hi) pts.push(c.pts[2 * q], c.pts[2 * q + 1]);
+    pts.push(...pt(hi));
+    if (s0 > s1) {
+      const rev: number[] = [];
+      for (let q = pts.length - 2; q >= 0; q -= 2) rev.push(pts[q], pts[q + 1]);
+      return rev;
+    }
+    return pts;
+  };
+  const seen = new Set<number>();
+  const add = (a: number, b: number, down: 1 | -1, len: number, pts: number[]) => {
+    if (a === b) return;
+    const k = Math.min(a, b) * N + Math.max(a, b);
+    if (seen.has(k)) return;
+    seen.add(k);
+    // Kept with a < b, as the other links: `down` and the line turned to match.
+    if (a > b) {
+      const rev: number[] = [];
+      for (let q = pts.length - 2; q >= 0; q -= 2) rev.push(pts[q], pts[q + 1]);
+      [a, b, down, pts] = [b, a, (down === 1 ? -1 : 1) as 1 | -1, rev];
+    }
+    out.push({ a, b, down, len: Math.max(len, d(a, b)), pts });
+  };
+  // The spots on each course, in order down it.
+  const onCourse = courses.map((c, ci) => {
+    const box = [Infinity, Infinity, -Infinity, -Infinity];
+    let wmax = 0;
+    for (let q = 0; q < c.pts.length; q += 2) [box[0], box[1], box[2], box[3]] = [Math.min(box[0], c.pts[q]), Math.min(box[1], c.pts[q + 1]), Math.max(box[2], c.pts[q]), Math.max(box[3], c.pts[q + 1])];
+    for (const w of c.widths) wmax = Math.max(wmax, w);
+    const m = reach + wmax / 2;
+    const got: { i: number; at: number; side: number }[] = [];
+    for (let i = 0; i < N; i++) {
+      if (!water[i]) continue;
+      if (x[i] < box[0] - m || x[i] > box[2] + m || y[i] < box[1] - m || y[i] > box[3] + m) continue;
+      const o = onto(ci, x[i], y[i]);
+      if (o.dist <= reach) got.push({ i, at: o.at, side: o.side });
+    }
+    return got.sort((p, q) => p.at - q.at);
+  });
+  // Down each bank, spot to spot (from one bank to the other is a crossing, over land links).
+  courses.forEach((_, ci) => {
+    for (const side of [1, -1]) {
+      const g = onCourse[ci].filter((p) => p.side === side);
+      for (let q = 1; q < g.length; q++) add(g[q - 1].i, g[q].i, 1, g[q].at - g[q - 1].at, lineOf(ci, g[q - 1].at, g[q].at));
+    }
+  });
+  // Where a river runs into another: from its last spot down the other.
+  courses.forEach((c, ci) => {
+    const g = onCourse[ci];
+    if (!g.length) return;
+    const n = c.pts.length;
+    const [ex, ey] = [c.pts[n - 2], c.pts[n - 1]];
+    const last = g[g.length - 1];
+    const rest = arc[ci][arc[ci].length - 1] - last.at;
+    courses.forEach((_, cj) => {
+      if (cj === ci) return;
+      const o = onto(cj, ex, ey);
+      if (o.dist > reach * 0.5) return;
+      // It must meet the other partway along (not where the other begins, as a river split at a lake).
+      if (o.at < reach || o.at > arc[cj][arc[cj].length - 1] - reach) return;
+      // (Its own bank of the other: the side it comes in from.)
+      const from = onto(cj, c.pts[Math.max(0, n - 8)], c.pts[Math.max(1, n - 7)]).side;
+      const next = onCourse[cj].find((p) => p.at >= o.at && p.side === from) ?? onCourse[cj].find((p) => p.at >= o.at);
+      if (!next) return;
+      add(last.i, next.i, 1, rest + next.at - o.at, [...lineOf(ci, last.at, arc[ci][arc[ci].length - 1]), ...lineOf(cj, o.at, next.at)]);
+    });
+  });
+  return out;
 }
 
 /** The river provinces' outlines with their boxes. */
