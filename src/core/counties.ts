@@ -1,6 +1,7 @@
 import type { ProvinceMap } from './provinces';
 import { traceChains } from './trace';
 import { milesToKm } from './units';
+import { fbm } from './noise';
 
 /**
  * Counties (REDESIGN.md, "Counties"): each land province split into counties, the more the more
@@ -35,7 +36,7 @@ export interface County {
 
 export type SpotWater = '' | 'coast' | 'lake' | 'river';
 /** Share of a county's spots by its water, where it has any (at least one). */
-export const WATER_SPOTS = 0.25;
+export const WATER_SPOTS = 0.4;
 
 export interface CountyMap {
   /** The county at each fine point of the provinces' grid (−1 none). */
@@ -89,6 +90,9 @@ export function countiesOf(pm: ProvinceMap): CountyMap {
     if (p >= 0 && pm.provinces[p].kind === 'land') pts[p].push(k);
   }
   const buf: number[] = [];
+  /** Every spot placed so far (x, y), by a coarse cell, so each county spaces its spots against its neighbours'. */
+  const placed = new Map<string, number[]>();
+  const PLACED_CELL = 40;
   const pointSqMi = (px * px) / (milesToKm(1) * milesToKm(1));
   for (let p = 0; p < pm.provinces.length; p++) {
     const P = pts[p];
@@ -176,7 +180,13 @@ export function countiesOf(pm: ProvinceMap): CountyMap {
       const area = mine.length * px * px;
       const room = Math.max(2, Math.round((mine.length * pointSqMi) / ROOM_SQ_MI));
       // Spots spread evenly through it, some by its water (spotsOf).
-      const { spots, water } = spotsOf(pm, p, mine, room, xOf, yOf);
+      const { spots, water } = spotsOf(pm, p, mine, room, xOf, yOf, placed, PLACED_CELL);
+      for (let q = 0; q < spots.length; q += 2) {
+        const key = `${Math.floor(spots[q] / PLACED_CELL)},${Math.floor(spots[q + 1] / PLACED_CELL)}`;
+        const l = placed.get(key);
+        if (l) l.push(spots[q], spots[q + 1]);
+        else placed.set(key, [spots[q], spots[q + 1]]);
+      }
       counties.push({ index, province: p, x: cx, y: cy, area, room, spots: spots.map((v) => Math.round(v * 100) / 100), spotWater: water });
       byProvince[p].push(index);
     }
@@ -307,6 +317,9 @@ function nearestOnRings(rings: number[][], x: number, y: number): [number, numbe
   return best;
 }
 
+/** How far people walk to the water (km, about 5 miles): settlements crowd closer within it. */
+const WALK_KM = 8;
+
 /** Samples a fine point across (4 × 4 to a point): fine enough to space a county's spots evenly. */
 const SUB = 4;
 
@@ -320,7 +333,7 @@ const SUB = 4;
  * chosen), then evened out a few times (each moved to the middle of the samples nearest it, the
  * water spots staying where they are). The first spot is the one nearest the county's middle.
  */
-function spotsOf(pm: ProvinceMap, p: number, mine: number[], room: number, xOf: (k: number) => number, yOf: (k: number) => number): { spots: number[]; water: SpotWater[] } {
+function spotsOf(pm: ProvinceMap, p: number, mine: number[], room: number, xOf: (k: number) => number, yOf: (k: number) => number, placed: Map<string, number[]>, cell: number): { spots: number[]; water: SpotWater[] } {
   const { w, h, px } = pm.grid;
   const wrap = pm.wrapKm > 0;
   const rings = pm.rings[p] ?? [];
@@ -389,6 +402,15 @@ function spotsOf(pm: ProvinceMap, p: number, mine: number[], room: number, xOf: 
       const d = d2(i, x, y);
       if (d < near[i]) [near[i], byWater[i]] = [d, t];
     }
+  // How closely settlements crowd at each sample (spacing goes as one over its square root):
+  // closer within walking distance of water (up to four times as crowded at the shore, half the spacing), and
+  // varying a little from place to place, so no two stretches of country look ruled alike.
+  const rho = new Float64Array(S);
+  for (let i = 0; i < S; i++) {
+    const dw = byWater[i] ? Math.sqrt(near[i]) : Infinity;
+    const byW = dw < WALK_KM ? 1 + 3 * (1 - dw / WALK_KM) : 1;
+    rho[i] = byW * Math.exp(2.5 * fbm(sx[i], sy[i], 12, 3, 9173, 3));
+  }
   // By a river: on its points (they carry the river itself). By the sea or a lake: those nearest its
   // shore (half a point off its points), within a quarter of a point of the nearest.
   const candidates: number[] = [];
@@ -405,11 +427,21 @@ function spotsOf(pm: ProvinceMap, p: number, mine: number[], room: number, xOf: 
   for (let i = 0; i < S; i++) [mx, my] = [mx + sx[i], my + sy[i]];
   [mx, my] = [mx / S, my / S];
   const chosen: number[] = [];
+  // How far each sample is from the nearest spot, as crowding makes it seem (farther where more crowd).
   const gap = new Float64Array(S).fill(Infinity);
   const take = (i: number) => {
     chosen.push(i);
-    for (let q = 0; q < S; q++) gap[q] = Math.min(gap[q], d2(q, sx[i], sy[i]));
+    for (let q = 0; q < S; q++) gap[q] = Math.min(gap[q], d2(q, sx[i], sy[i]) * rho[q]);
   };
+  // Spots already placed in the counties round it count too: no crowding at a border, no empty band along it.
+  const reachCells = 1;
+  const bx = (v: number) => Math.floor(v / cell);
+  const near0 = new Set<string>();
+  for (let i = 0; i < S; i++) for (let a = -reachCells; a <= reachCells; a++) for (let b = -reachCells; b <= reachCells; b++) near0.add(`${bx(sx[i]) + a},${bx(sy[i]) + b}`);
+  const around: number[] = [];
+  for (const key of near0) around.push(...(placed.get(key) ?? []));
+  const gapAround = new Float64Array(S).fill(Infinity);
+  for (let q = 0; q < S; q++) for (let a = 0; a < around.length; a += 2) gapAround[q] = Math.min(gapAround[q], d2(q, around[a], around[a + 1]) * rho[q]);
   // Water spots: the one nearest the middle, then each furthest along the water from those chosen.
   if (nWater) {
     take(candidates.reduce((b, i) => (d2(i, mx, my) < d2(b, mx, my) ? i : b)));
@@ -424,6 +456,7 @@ function spotsOf(pm: ProvinceMap, p: number, mine: number[], room: number, xOf: 
   const fixed = chosen.length;
   // The rest through the county: each the sample furthest from those chosen (the first, with no water, nearest the middle).
   if (!chosen.length) take([...Array(S).keys()].reduce((b, i) => (d2(i, mx, my) < d2(b, mx, my) ? i : b)));
+  for (let q = 0; q < S; q++) gap[q] = Math.min(gap[q], gapAround[q]);
   while (chosen.length < room) {
     let best = 0;
     for (let i = 1; i < S; i++) if (gap[i] > gap[best]) best = i;
@@ -434,10 +467,12 @@ function spotsOf(pm: ProvinceMap, p: number, mine: number[], room: number, xOf: 
   const px2 = chosen.map((i) => sx[i]);
   const py2 = chosen.map((i) => sy[i]);
   const pick = chosen.slice();
-  for (let round = 0; round < 6; round++) {
+  // A few gentle rounds only (each spot half way to the middle of its samples, as crowding weighs
+  // them), so the spacing stays a little uneven, as real country is, and spots keep near the borders.
+  for (let round = 0; round < 2; round++) {
     const ax = new Float64Array(pick.length);
     const ay = new Float64Array(pick.length);
-    const an = new Int32Array(pick.length);
+    const an = new Float64Array(pick.length);
     for (let i = 0; i < S; i++) {
       let b = 0;
       let bd = Infinity;
@@ -448,14 +483,14 @@ function spotsOf(pm: ProvinceMap, p: number, mine: number[], room: number, xOf: 
       // Across the seam, toward the spot.
       let x = sx[i];
       if (wrap && Math.abs(x - px2[b]) > pm.wrapKm / 2) x -= Math.sign(x - px2[b]) * pm.wrapKm;
-      ax[b] += x;
-      ay[b] += sy[i];
-      an[b]++;
+      ax[b] += x * rho[i];
+      ay[b] += sy[i] * rho[i];
+      an[b] += rho[i];
     }
     for (let c = fixed; c < pick.length; c++) {
       if (!an[c]) continue;
-      const cx = ax[c] / an[c];
-      const cy = ay[c] / an[c];
+      const cx = (px2[c] + ax[c] / an[c]) / 2;
+      const cy = (py2[c] + ay[c] / an[c]) / 2;
       let s = 0;
       let sd = Infinity;
       for (let i = 0; i < S; i++) {

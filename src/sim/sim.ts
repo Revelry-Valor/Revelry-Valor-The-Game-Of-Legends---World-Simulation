@@ -729,11 +729,10 @@ export function landPoint(env: Env, x: number, y: number): { x: number; y: numbe
 export function addDawnCity(sim: SimState, env: Env, lib: Library, raceId: string, x: number, y: number, pop = 800, techs: string[] = []): Settlement | null {
   const ri = raceInfo(lib, raceId);
   if (!ri) return null;
-  ({ x, y } = landPoint(env, x, y));
   const old = sim.settlements.find((s) => s.kind === 'dawn' && s.holyTo.includes(raceId));
-  // On the nearest free spot of its county (whatever the room; counties.ts).
+  // On the nearest free spot of its county (whatever the room; counties.ts); else on land.
   const sp = spotNear(sim, env, x, y, old);
-  if (sp) ({ x, y } = sp);
+  ({ x, y } = sp ?? landPoint(env, x, y));
   if (old) {
     moveSettlement(sim, env, lib, old.id, x, y);
     old.pop = pop;
@@ -755,10 +754,9 @@ export function moveSettlement(sim: SimState, env: Env, lib: Library, id: number
   const ri = raceInfo(lib, st.race, st.culture);
   // Its old land is let go (while setting up), and the land round the new place taken.
   if (!sim.started) transferAll(sim, env, st.clan, -1);
-  ({ x, y } = landPoint(env, x, y));
-  // On the surface: onto the nearest free spot of the county there (counties.ts).
+  // On the surface: onto the nearest free spot of the county there (counties.ts); else on land.
   const sp = !st.layer ? spotNear(sim, env, x, y, st) : null;
-  if (sp) ({ x, y } = sp);
+  ({ x, y } = sp ?? landPoint(env, x, y));
   st.x = x;
   st.y = y;
   if (sim.started) {

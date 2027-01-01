@@ -456,6 +456,13 @@ The author's message: rivers had gaps where they met the sea and where they met 
 - The map paints the band from how far each point is from the water's edge, worked out from how fast the ground changes there, so the band is as wide in miles at any zoom (a soft edge a point wide). The readout names the shore under the cursor and how deep it is.
 - Lake shores keep their reeds and salt.
 
+**Built: settlement spots by the water, unevenly spaced** (`core/counties.ts` `spotsOf`; `sim/sim.ts` `addDawnCity`, `moveSettlement`).
+- A county keeps as many spots as its room, but crowds them closer within walking distance of water (8 km, about 5 miles): up to four times as crowded at the shore, half the spacing. Up to 40% of its spots (was a quarter) stand on its water, the rest filling in the county.
+- The crowding also varies from place to place (a slow noise, about 12 km across, the same each time), so the spacing is no ruled grid: nearest neighbours now vary by about a fifth, against a seventh before.
+- Each county spaces its spots against those already placed in the counties round it, and evens them out only twice, half way each time (was six times, all the way), so spots keep near the borders and no empty band runs along them.
+- On the counties test world: spots within 5 km of a river went from 20 to 39, and from 5 to 10 km from 78 to 100.
+- A settlement placed or moved by hand goes straight onto the nearest free spot where it is dropped (only where there are no counties is it first put on the climate's land), so a spot right by the shore is kept.
+
 **Lakes**
 - Placed by you, or created automatically by rifts and waterfalls. Rainfall never creates lakes on its own.
 

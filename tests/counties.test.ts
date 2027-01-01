@@ -159,6 +159,35 @@ describe('counties', () => {
   });
 });
 
+describe('spots by the water, and their spacing', () => {
+  it('crowds spots closer within walking distance of water, and spaces them unevenly', () => {
+    const cm = countiesOf(pm);
+    const near: number[] = [];
+    const far: number[] = [];
+    const all: number[] = [];
+    for (const c of cm.counties) {
+      const n = c.spots.length / 2;
+      const wet = [...Array(n).keys()].filter((i) => c.spotWater[i]);
+      for (let i = 0; i < n; i++) {
+        let nn = Infinity;
+        for (let j = 0; j < n; j++) if (j !== i) nn = Math.min(nn, Math.hypot(c.spots[2 * i] - c.spots[2 * j], c.spots[2 * i + 1] - c.spots[2 * j + 1]));
+        if (!isFinite(nn)) continue;
+        all.push(nn);
+        if (!wet.length || c.spotWater[i]) continue;
+        const dw = Math.min(...wet.map((j) => Math.hypot(c.spots[2 * i] - c.spots[2 * j], c.spots[2 * i + 1] - c.spots[2 * j + 1])));
+        (dw < 10 ? near : far).push(nn);
+      }
+    }
+    const mean = (v: number[]) => v.reduce((a, b) => a + b, 0) / v.length;
+    expect(near.length).toBeGreaterThan(10);
+    expect(mean(near)).toBeLessThan(mean(far) * 0.95);
+    // No ruled grid: the spacing varies by a fair amount.
+    const m = mean(all);
+    const sd = Math.sqrt(mean(all.map((v) => (v - m) ** 2)));
+    expect(sd / m).toBeGreaterThan(0.18);
+  });
+});
+
 describe('settlements on county spots, limited by room (step 2)', () => {
   let env: Env;
   let lib: Library;
