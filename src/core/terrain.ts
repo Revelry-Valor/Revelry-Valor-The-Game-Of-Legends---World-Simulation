@@ -1,7 +1,7 @@
 import { fbm, noise2, random2, ridged, strokeSeed } from './noise';
 import { skyFalls } from './sky';
 import { COVER_BRUSHES, offSurface, strokeBounds, strokeReach, type CoverBrush, type Stroke, type Surface, type ZoneId } from './paint';
-import { flowAt, pointAt, riverNetwork, widthForFlow, type RiverInfo } from './water';
+import { drawnWidths, flowAt, pointAt, riverNetwork, widthAt, type RiverInfo } from './water';
 
 /**
  * Turns painted strokes into what is where (REDESIGN.md, section 6). The map picture and the
@@ -743,13 +743,17 @@ export function evaluate(surface: Surface, g: Grid, o: Options): Fields {
         // Stretches rubbed out later with the river eraser take their banks, floodplain and delta
         // with them, not only the water.
         const gone = erasedStretches(surface, s, info, px);
-        lineStroke(s, g, o, (i, _x, _y, d, t) => {
+        const drawn = drawnWidths(s);
+        lineStroke(s, g, o, (i, x, y, d, t) => {
           if (gone && gone[Math.min(gone.length - 1, Math.max(0, Math.round(t / gone.step)))]) return;
           const flow = flowAt(info, t);
-          const w = widthForFlow(flow) / 2;
-          // Like a map, rivers are drawn a little wider than life so they read at any zoom, and
-          // visibly grow downstream.
-          const wd = Math.max(w, px * (0.35 + 0.45 * Math.sqrt(flow)));
+          const w = widthAt(info, t) / 2;
+          // Its banks, ragged by its roughness: they wander in and out by up to half its width
+          // (at least a little, so a narrow river's edge still has shape).
+          const rag = drawn && s.roughness > 0 ? s.roughness * Math.max(w * 0.5, 0.05) * fbm(x, y, Math.max(w * 4, px * 2, 0.4), px, seed + 31, 3) : 0;
+          // Like a map, the water is never drawn narrower than about a point, so a stream still shows.
+          // (Older rivers are drawn a little wider than life, growing downstream, as they were.)
+          const wd = drawn ? Math.max(w + rag, px * 0.45) : Math.max(w, px * (0.35 + 0.45 * Math.sqrt(flow)));
           const c = 1 - smooth(wd - px * 0.5, wd + px * 0.5, d);
           if (c > f.water[i]) {
             f.water[i] = c;
@@ -773,7 +777,7 @@ export function evaluate(surface: Surface, g: Grid, o: Options): Fields {
         });
         for (const fall of s.falls ?? []) {
           if (typeof fall !== 'object') continue;
-          const w = widthForFlow(flowAt(info, fall.at)) / 2;
+          const w = widthAt(info, fall.at) / 2;
           // White water all the way down the face, and a pool at the foot.
           const to = Math.max(fall.to, fall.at + w * 2);
           const steps = Math.min(200, Math.ceil((to - fall.at) / Math.max(px, w)));

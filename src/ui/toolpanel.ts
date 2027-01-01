@@ -1,3 +1,4 @@
+import { RIVER_MAX_KM, RIVER_MIN_KM } from '../core/water';
 import { BRUSHES, brushDefaults, brushInfo, penColour, strokeSeason, ZONES, type BrushId, type Stroke, type ZoneId } from '../core/paint';
 import { kmToMiles, milesToKm } from '../core/units';
 import { choice, h, numberField } from './dom';
@@ -110,7 +111,8 @@ export function createToolPanel(changed: () => void, sketch: () => SketchOps | n
     const pct = (label: string, key: 'strength' | 'softness' | 'roughness' | 'variation' | 'sideRidges' | 'erosion', hint: string) =>
       numberField({ label, value: Math.round((s[key] ?? 0) * 100), min: 0, max: 100, step: 1, unit: '%', slider: true, hint, change: (v) => { s[key] = Math.max(0, Math.min(100, v)) / 100; changed(); } });
     // A river's width comes from the water it carries, so its brush size only matters for erasing.
-    const sized = !(state.tool === 'river' && !state.erase);
+    const riverBrush = state.tool === 'river' && !state.erase;
+    const sized = !riverBrush;
     const fields: (HTMLElement | null)[] = [
       h('p', { class: 'muted small hint' }, state.erase ? (state.tool === 'shadowpen' ? 'Erasing: paint over high ground or gaps to take them away (the climate goes back to the land’s own heights there).' : `Erasing ${b.name.toLowerCase()} only. Other layers are left alone.`) : b.hint),
       state.tool === 'shadowpen'
@@ -147,13 +149,24 @@ export function createToolPanel(changed: () => void, sketch: () => SketchOps | n
           choice<string>('Zone', [{ value: '0', label: 'Automatic' }, ...ZONES.map((z) => ({ value: String(z.id), label: z.name }))], String(s.zone ?? 2), (v) => { s.zone = Number(v) as ZoneId; changed(); }),
         );
       }
-      if (state.tool === 'river') {
+      if (riverBrush) {
+        const ft = s.size * 3280.84;
+        const plain = ft < 5280 ? `${Math.round(ft / 10) * 10} feet (${Math.round(s.size * 1000)} m)` : `${Math.round(kmToMiles(s.size) * 10) / 10} miles (${Math.round(s.size * 10) / 10} km)`;
         fields.push(
-          numberField({ label: 'Width', value: Math.round(kmToMiles(s.width ?? 0.2) * 100) / 100, min: 0.01, max: 3, step: 0.01, unit: 'miles', slider: true, hint: 'Width at the source. It widens downstream, and wherever another river joins.', change: (v) => { if (v > 0) s.width = milesToKm(v); changed(); } }),
-          numberField({ label: 'Wandering', value: Math.round(kmToMiles(s.wander ?? 5) * 10) / 10, min: 0, max: 50, step: 0.5, unit: 'miles', slider: true, hint: 'How far the river may wander from its course in winding bends. 0 is no wandering. (Points mode.)', change: (v) => { s.wander = milesToKm(Math.max(0, v)); changed(); } }),
+          numberField({
+            label: 'Width',
+            value: Math.round(kmToMiles(s.size) * 100) / 100,
+            min: 0.01,
+            max: Math.round(kmToMiles(RIVER_MAX_KM)),
+            step: 0.01,
+            unit: 'miles',
+            hint: `${plain} from bank to bank: the ring on the map. Keys [ and ] narrow or widen it, even while drawing, so a river can widen on its way down. Rivers wider than people can wade part provinces.`,
+            change: (v) => { if (v > 0) s.size = Math.max(RIVER_MIN_KM, Math.min(RIVER_MAX_KM, milesToKm(v))); renderSettings(); changed(); },
+          }),
+          pct('Roughness', 'roughness', 'How ragged its banks are: 0 smooth, higher in and out by up to half its width.'),
         );
       }
-      if (state.tool === 'river' || state.tool === 'lava') {
+      if (state.tool === 'lava') {
         fields.push(choice<'points' | 'draw'>('Course', [{ value: 'points', label: 'Points' }, { value: 'draw', label: 'Draw' }], s.route ?? 'points', (v) => { s.route = v; renderSettings(); changed(); }));
       }
       if (state.tool === 'volcano' || state.tool === 'lava') {
@@ -526,7 +539,8 @@ export function createToolPanel(changed: () => void, sketch: () => SketchOps | n
     refresh: () => renderSettings(),
     resize(factor) {
       if (state.tool === 'pan') return;
-      state.settings.size = Math.max(milesToKm(0.5), Math.min(milesToKm(1500), state.settings.size * factor));
+      if (state.tool === 'river' && !state.erase) state.settings.size = Math.max(RIVER_MIN_KM, Math.min(RIVER_MAX_KM, state.settings.size * factor));
+      else state.settings.size = Math.max(milesToKm(0.5), Math.min(milesToKm(1500), state.settings.size * factor));
       renderSettings();
       changed();
     },

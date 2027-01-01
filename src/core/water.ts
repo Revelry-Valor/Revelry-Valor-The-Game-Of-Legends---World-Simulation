@@ -1,13 +1,15 @@
-import { noise2, strokeSeed } from './noise';
 import type { Stroke, Surface } from './paint';
 import { evaluate, type Fields, type Grid } from './terrain';
 
 /**
- * Rivers (REDESIGN.md, 6.8). A river is a stroke whose path is its course, from source to mouth.
- * In point mode the course is found through the painted land: it winds through low ground and
- * valleys, goes around mountains, hills and plateaus, follows canyons, and meanders where the
- * land is flat. Rivers grow downstream, and one that flows into another makes it bigger from
- * there on. Where a course runs over a cliff or plateau rim it becomes a waterfall.
+ * Rivers (REDESIGN.md, 6.8, and "Rivers drawn by hand"). A river is a stroke whose path is its
+ * course, from source to mouth, drawn by hand with its width at every point (`widths`, km): the
+ * brush's width as it was drawn, so a river widens downstream only where its author widened it.
+ * A river that ends on another joins it; one that ends by the sea or a lake runs on into it.
+ * Where a course runs over a cliff or plateau rim it becomes a waterfall.
+ *
+ * Older rivers (routed through clicked points, with no widths) still grow downstream as they
+ * did: a width worked out from the water they carry.
  */
 
 interface Options {
@@ -37,7 +39,17 @@ export interface RiverInfo {
   total: number;
   /** Rivers flowing into this one: where (km along) and how much water they bring. */
   tributaries: { at: number; flow: number }[];
+  /** Its width (km) at each path point: as drawn, or (older rivers) from the water it carries. */
+  widths: Float64Array;
 }
+
+/** The narrowest a river is drawn or kept (km): about 50 feet. */
+export const RIVER_MIN_KM = 0.015;
+/** The widest a river brush draws (km): 20 miles. */
+export const RIVER_MAX_KM = 32;
+
+/** Whether a river has its widths drawn by hand (one for each point of its course). */
+export const drawnWidths = (s: Stroke): s is Stroke & { widths: number[] } => !!s.widths && s.widths.length === s.pts.length / 2;
 
 const networks = new WeakMap<Stroke[], Map<number, RiverInfo>>();
 
@@ -51,7 +63,7 @@ export function riverNetwork(surface: Surface): Map<number, RiverInfo> {
     const n = s.pts.length / 2;
     const cum = new Float64Array(n);
     for (let k = 1; k < n; k++) cum[k] = cum[k - 1] + Math.hypot(s.pts[2 * k] - s.pts[2 * k - 2], s.pts[2 * k + 1] - s.pts[2 * k - 1]);
-    map.set(s.id, { stroke: s, cum, total: cum[n - 1], tributaries: [] });
+    map.set(s.id, { stroke: s, cum, total: cum[n - 1], tributaries: [], widths: new Float64Array(n) });
   }
   // Water at each river's mouth, worked out upstream first (and safe against loops).
   const endFlow = new Map<number, number>();
@@ -72,15 +84,51 @@ export function riverNetwork(surface: Surface): Map<number, RiverInfo> {
     const j = r.stroke.joins;
     if (j && map.has(j.id)) map.get(j.id)!.tributaries.push({ at: j.at, flow: flowAtEnd(r.stroke.id) });
   }
+  // Widths: as drawn; older rivers' from their water.
+  for (const r of map.values()) {
+    const s = r.stroke;
+    if (drawnWidths(s)) for (let k = 0; k < r.widths.length; k++) r.widths[k] = Math.max(RIVER_MIN_KM, s.widths[k]);
+    else for (let k = 0; k < r.widths.length; k++) r.widths[k] = widthForFlow(legacyFlowAt(r, r.cum[k]));
+  }
   networks.set(surface.strokes, map);
   return map;
 }
 
-/** Water carried at a distance along a river. */
-export function flowAt(r: RiverInfo, t: number): number {
+/** Water carried at a distance along an older river (one with no widths drawn). */
+function legacyFlowAt(r: RiverInfo, t: number): number {
   let f = sourceFlow(r.stroke) + Math.max(0, t) / KM_PER_FLOW;
   for (const tr of r.tributaries) if (tr.at <= t) f += tr.flow;
   return f;
+}
+
+/** A river's width (km) at a distance along it. */
+export function widthAt(r: RiverInfo, t: number): number {
+  const n = r.cum.length;
+  if (n === 1 || t <= 0) return r.widths[0];
+  if (t >= r.total) return r.widths[n - 1];
+  let lo = 0;
+  let hi = n - 1;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (r.cum[mid] <= t) lo = mid;
+    else hi = mid;
+  }
+  const f = (t - r.cum[lo]) / Math.max(1e-9, r.cum[hi] - r.cum[lo]);
+  return r.widths[lo] + (r.widths[hi] - r.widths[lo]) * f;
+}
+
+/** The water a river of this width carries (the inverse of widthForFlow): for the size of its banks, floodplain and delta. */
+export const flowForWidth = (w: number) => Math.max(0, (w - 0.06) / 0.45) ** 2;
+
+/** Water carried at a distance along a river (from its width there). */
+export function flowAt(r: RiverInfo, t: number): number {
+  return flowForWidth(widthAt(r, t));
+}
+
+/** A river's width at its mouth (km), and where its mouth is. */
+export function mouthOf(r: RiverInfo): { x: number; y: number; width: number } {
+  const p = r.stroke.pts;
+  return { x: p[p.length - 2], y: p[p.length - 1], width: r.widths[r.widths.length - 1] };
 }
 
 /** A point on a river at a distance along it. */
@@ -315,46 +363,60 @@ function straightenFaces(p: number[], lg: LandGrid): number[] {
   return out;
 }
 
-/**
- * Natural winding: big bends and small meanders, strongest on flat open ground and weakest in
- * mountains and canyons. The ends stay where they are.
- */
-function meander(p: number[], lg: LandGrid, seed: number, wander: number): number[] {
-  if (wander <= 0) return p;
-  const out = p.slice();
-  const n = p.length / 2;
-  let t = 0;
-  let total = 0;
-  for (let k = 1; k < n; k++) total += Math.hypot(p[2 * k] - p[2 * k - 2], p[2 * k + 1] - p[2 * k - 1]);
-  // Bends about five times as long as they are wide, with smaller meanders on top.
-  const longBend = Math.max(wander * 5.5, 6);
-  const shortBend = Math.max(wander * 1.4, 2);
-  for (let k = 1; k < n - 1; k++) {
-    t += Math.hypot(p[2 * k] - p[2 * k - 2], p[2 * k + 1] - p[2 * k - 1]);
-    const dx = p[2 * k + 2] - p[2 * k - 2];
-    const dy = p[2 * k + 3] - p[2 * k - 1];
-    const len = Math.hypot(dx, dy) || 1;
-    const c = cellOf(lg, p[2 * k], p[2 * k + 1]);
-    const f = lg.f;
-    const free = (1 - Math.min(1, f.face[c] * 2)) / (1 + 6 * f.mountain[c] + 3 * f.hill[c] + 4 * f.canyon[c]);
-    // Rolling bends whose rhythm and size drift along the river, with small meanders on top.
-    const phase = (t / longBend) * Math.PI * 2 + 3.5 * noise2(t / (longBend * 2), 0.5, seed);
-    const size = 0.65 + 0.35 * noise2(t / (longBend * 1.3), 7.5, seed + 2);
-    const second = 0.3 * Math.sin(phase * 2.37 + 3 * noise2(t / longBend, 9.5, seed + 3));
-    const small = noise2(t / shortBend, 3.5, seed + 1) * 0.2;
-    const ends = Math.min(1, t / (wander * 2 + 1), (total - t) / (wander * 2 + 1));
-    // Never further than the Wandering distance from the course.
-    const off = Math.max(-1, Math.min(1, (Math.sin(phase) + second) * size * 0.85 + small)) * wander * free * ends;
-    out[2 * k] = p[2 * k] + (-dy / len) * off;
-    out[2 * k + 1] = p[2 * k + 1] + (dx / len) * off;
-  }
-  return out;
-}
-
 export interface Course {
   pts: number[];
+  /** Rivers drawn by hand: the width at each point of `pts` (km). */
+  widths?: number[];
   joins?: { id: number; at: number };
   falls: { at: number; to: number }[];
+}
+
+/** Whether a point of the evaluated ground is the sea or a lake (not a river). */
+const seaOrLake = (f: Fields, k: number) => f.ground[k] < 1.5 || (f.water[k] > 0.5 && f.waterKind[k] === 2);
+
+/**
+ * Where a river ending on land near the sea or a lake runs on into it: the points to add to its
+ * course (from its end to the water's edge, then on past it by its width), or none when its end is
+ * already in the water or no water is near. `reach` is how far (km) it looks.
+ */
+function runOnToWater(surface: Surface, ex: number, ey: number, dirX: number, dirY: number, width: number, reach: number, o: Options): number[] {
+  const px = Math.max(0.1, Math.min(0.5, reach / 60));
+  const n = Math.ceil((reach * 2) / px) + 1;
+  const g = { x0: ex - reach, y0: ey - reach, px, w: n, h: n };
+  const f = evaluate(surface, g, { ...o, noRelief: true });
+  const at = (x: number, y: number) => {
+    const i = Math.round((x - g.x0) / px);
+    const j = Math.round((y - g.y0) / px);
+    return i < 0 || j < 0 || i >= n || j >= n ? -1 : j * n + i;
+  };
+  const here = at(ex, ey);
+  if (here >= 0 && seaOrLake(f, here)) return [];
+  // The nearest water, favouring the way the river was running.
+  let best = -1;
+  let bd = Infinity;
+  for (let k = 0; k < n * n; k++) {
+    if (!seaOrLake(f, k)) continue;
+    const dx = g.x0 + (k % n) * px - ex;
+    const dy = g.y0 + Math.floor(k / n) * px - ey;
+    const d = Math.hypot(dx, dy);
+    if (d > reach) continue;
+    const ahead = d > 0 ? (dx * dirX + dy * dirY) / d : 1;
+    const score = d * (1.6 - 0.6 * ahead);
+    if (score < bd) [bd, best] = [score, k];
+  }
+  if (best < 0) return [];
+  const wx = g.x0 + (best % n) * px;
+  const wy = g.y0 + Math.floor(best / n) * px;
+  const d = Math.hypot(wx - ex, wy - ey) || 1;
+  const ux = (wx - ex) / d;
+  const uy = (wy - ey) / d;
+  // Past the edge by its width (at least half a mile), so its mouth opens fully into the water.
+  const past = Math.max(width, 0.8);
+  const out: number[] = [];
+  const steps = Math.max(1, Math.ceil(d / Math.max(0.3, width)));
+  for (let k = 1; k <= steps; k++) out.push(ex + (ux * (d * k)) / steps, ey + (uy * (d * k)) / steps);
+  out.push(wx + ux * past, wy + uy * past);
+  return out;
 }
 
 /**
@@ -362,7 +424,7 @@ export interface Course {
  * through the land between the clicked points, in their order. Either way the river joins
  * another it ends on, and falls wherever it runs over a cliff or plateau rim.
  */
-export function finishCourse(surface: Surface, s: Stroke, o: Options): Course {
+export function finishCourse(surface: Surface, s: Stroke, o: Options & { snapKm?: number }): Course {
   const raw = s.route === 'points' && s.ctrl && s.ctrl.length >= 4 ? s.ctrl : s.pts;
   let x0 = Infinity;
   let y0 = Infinity;
@@ -378,7 +440,6 @@ export function finishCourse(surface: Surface, s: Stroke, o: Options): Course {
   // The land as it is without this river (its own water must not stop it).
   const others: Surface = { ...surface, strokes: surface.strokes.filter((k) => k.id !== s.id) };
   const lg = landGrid(others, x0 - margin, y0 - margin, x1 + margin, y1 + margin, o);
-  const seed = strokeSeed(o.seed, s.id);
   let pts: number[];
   if (s.route === 'points' && s.ctrl && s.ctrl.length >= 4) {
     pts = [];
@@ -392,30 +453,57 @@ export function finishCourse(surface: Surface, s: Stroke, o: Options): Course {
       pts.push(...(pts.length ? leg.slice(2) : leg));
     }
     pts = straightenFaces(smoothPath(resample(pts, lg.g.px * 1.5), 3), lg);
-    // Lava runs thick and straight; rivers wind.
-    if (s.brush === 'river') pts = straightenFaces(smoothPath(meander(resample(pts, Math.max(lg.g.px * 0.6, 0.3)), lg, seed, s.wander ?? 5), 1), lg);
   } else {
     pts = s.pts.slice();
   }
   pts = pts.map((v) => Math.round(v * 100) / 100);
   if (s.brush !== 'river') return { pts, falls: [] };
+  // Drawn by hand: its widths as drawn, one for each point (older rivers have none).
+  let widths = drawnWidths(s) && pts.length === s.pts.length ? s.widths.slice() : undefined;
+  const own = widths ? widths[widths.length - 1] : widthForFlow(sourceFlow(s));
 
-  // Join a river this one ends on.
+  // Join a river this one ends on: its last point goes onto that river's middle line (the nearest
+  // point of it), so the two waters meet with no gap.
   let joins: Course['joins'];
   const ex = pts[pts.length - 2];
   const ey = pts[pts.length - 1];
   let best = Infinity;
+  let onto: [number, number] | null = null;
   for (const r of riverNetwork(others).values()) {
     const p = r.stroke.pts;
-    for (let k = 0; k < p.length / 2; k++) {
-      const d = Math.hypot(p[2 * k] - ex, p[2 * k + 1] - ey);
-      const reach = widthForFlow(flowAt(r, r.cum[k])) / 2 + Math.max(3, lg.g.px * 3);
+    for (let k = 0; k + 1 < p.length / 2; k++) {
+      const ax = p[2 * k];
+      const ay = p[2 * k + 1];
+      const dx = p[2 * k + 2] - ax;
+      const dy = p[2 * k + 3] - ay;
+      const l2 = dx * dx + dy * dy;
+      const u = l2 > 0 ? Math.max(0, Math.min(1, ((ex - ax) * dx + (ey - ay) * dy) / l2)) : 0;
+      const qx = ax + u * dx;
+      const qy = ay + u * dy;
+      const d = Math.hypot(qx - ex, qy - ey);
+      const along = r.cum[k] + u * Math.sqrt(l2);
+      // Close enough: within the other river's banks, or a little beyond (a hand is not that steady).
+      const reach = widthAt(r, along) / 2 + (widths ? Math.max(1.5, own * 2, o.snapKm ?? 0) : Math.max(3, lg.g.px * 3));
       if (d < reach && d < best) {
         best = d;
-        joins = { id: r.stroke.id, at: Math.round(r.cum[k] * 100) / 100 };
-        pts[pts.length - 2] = Math.round(p[2 * k] * 100) / 100;
-        pts[pts.length - 1] = Math.round(p[2 * k + 1] * 100) / 100;
+        joins = { id: r.stroke.id, at: Math.round(along * 100) / 100 };
+        onto = [Math.round(qx * 100) / 100, Math.round(qy * 100) / 100];
       }
+    }
+  }
+  if (onto) {
+    pts[pts.length - 2] = onto[0];
+    pts[pts.length - 1] = onto[1];
+  } else if (widths) {
+    // Ending by the sea or a lake: on into it, at the width it ends with.
+    const n = pts.length / 2;
+    const bx = pts[Math.max(0, 2 * n - 6)];
+    const by = pts[Math.max(1, 2 * n - 5)];
+    const dl = Math.hypot(ex - bx, ey - by) || 1;
+    const more = runOnToWater(others, ex, ey, (ex - bx) / dl, (ey - by) / dl, own, Math.min(60, Math.max(4, own * 3, o.snapKm ?? 0)), o).map((v) => Math.round(v * 100) / 100);
+    if (more.length) {
+      pts.push(...more);
+      widths = [...widths, ...new Array(more.length / 2).fill(own)];
     }
   }
 
@@ -464,11 +552,5 @@ export function finishCourse(surface: Surface, s: Stroke, o: Options): Course {
     if (face && Math.abs(f.faceShade[c] - 1) > 1e-6 && !onTop && !open) add(t);
     if (!face) faceStart = -1;
   }
-  return { pts, joins, falls };
-}
-
-/** Whether a point is on water (sea, lake or river): a point-mode river ends there. */
-export function onWater(surface: Surface, x: number, y: number, o: Options): boolean {
-  const f = evaluate(surface, { x0: x, y0: y, px: 0.25, w: 1, h: 1 }, { ...o, noRelief: true });
-  return isWater(f, 0);
+  return { pts, widths, joins, falls };
 }

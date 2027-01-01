@@ -130,7 +130,7 @@ export const BRUSHES: BrushInfo[] = [
   { id: 'ravine', name: 'Ravine', group: 'Relief', kind: 'line', hint: 'A narrow, deep crack in the earth. Blocks travel.', sizeMi: 2, strength: 0.8, softness: 0.2, roughness: 0.5, detailMi: 1 },
   { id: 'crater', name: 'Crater', group: 'Relief', kind: 'point', hint: 'Click to place an impact crater. Bigger means a bigger meteor: big craters get flat floors, terraced walls, a central peak and rays. A new crater blasts away what was there, older craters included.', sizeMi: 12, strength: 0.8, softness: 0.3, roughness: 0.25, detailMi: 3 },
   { id: 'erode', name: 'Erosion', group: 'Relief', kind: 'area', hint: 'A spray brush that wears the land: cuts gullies into mountains, lowers peaks and makes coasts ragged.', sizeMi: 50, strength: 0.5, softness: 0.5, roughness: 0.5, detailMi: 6 },
-  { id: 'river', name: 'River', group: 'Water', kind: 'line', hint: 'Points: click the source, then points along the way; press Enter or click on water to finish. The river finds its own course through the land. Draw: drag the course yourself. A river that ends in another makes it bigger downstream.', sizeMi: 12, strength: 0.3, softness: 0.3, roughness: 0, detailMi: 1 },
+  { id: 'river', name: 'River', group: 'Water', kind: 'line', hint: 'Drag from the source to the mouth. The ring is the river’s width: press [ and ] as you draw to narrow or widen it from there on. End it on another river to join it, or by the sea or a lake to run into it.', sizeMi: 0.15, strength: 0.3, softness: 0.3, roughness: 0.3, detailMi: 1 },
   { id: 'lake', name: 'Lake', group: 'Water', kind: 'area', hint: 'Fresh water. Paint the shape of the lake.', sizeMi: 30, strength: 1, softness: 0.3, roughness: 0.5, detailMi: 3 },
   { id: 'waterfall', name: 'Waterfall', group: 'Water', kind: 'point', hint: 'Rivers make waterfalls by themselves where they run over a cliff or plateau rim. Click to place one by hand: a pool forms below it and the land around turns green and fertile.', sizeMi: 1, strength: 0.8, softness: 0.3, roughness: 0, detailMi: 1 },
   { id: 'volcano', name: 'Volcano', group: 'Volcanic', kind: 'point', hint: 'Click to place a volcano. The size is its width at the base. Active volcanoes glow and feed lava flows; they bring obsidian, sulfur, pumice, basalt, rich ash soil, hot springs, gems and rare metals.', sizeMi: 25, strength: 0.8, softness: 0.3, roughness: 0.4, detailMi: 3 },
@@ -238,8 +238,10 @@ export interface Stroke {
   zone?: ZoneId;
   /** Whirlpools: dangerous to ships. */
   dangerous?: boolean;
-  /** Rivers: width at the source (km); it widens downstream and where rivers join. */
+  /** Older rivers (routed through points): width at the source (km); they widen downstream and where rivers join. */
   width?: number;
+  /** Rivers drawn by hand: the width (km) at each point of the course, as drawn. */
+  widths?: number[];
   /** Rivers in point mode: how far (km) the river may wander from its course; 0 = not at all. */
   wander?: number;
   /** Rivers and lava flows: drawn by hand, or routed through clicked points. */
@@ -336,8 +338,8 @@ export function brushDefaults(id: BrushId): Omit<Stroke, 'id' | 'pts'> {
     ...(id === 'cliffs' ? { side: 1 as const } : {}),
     ...(id === 'zone' ? { zone: 2 as ZoneId } : {}),
     ...(id === 'whirlpool' ? { dangerous: true } : {}),
-    ...(id === 'river' || id === 'lava' ? { route: 'points' as const, variation: 0 } : {}),
-    ...(id === 'river' ? { width: milesToKm(0.1), wander: milesToKm(3) } : {}),
+    ...(id === 'lava' ? { route: 'points' as const, variation: 0 } : {}),
+    ...(id === 'river' ? { route: 'draw' as const, variation: 0 } : {}),
     ...(id === 'volcano' || id === 'lava' ? { active: true } : {}),
     ...(id === 'crystal' ? { crystal: 'heat' as const } : {}),
     ...(id === 'high' || id === 'current' || id === 'wind' || id === 'itcz' ? { season: 'shown' as const } : {}),
@@ -368,7 +370,12 @@ export function strokeReach(s: Stroke): number {
   const r = s.size / 2;
   // Craters throw ejecta and rays well past their rim; cliffs cast shadows below their face.
   // Rivers reach as far as their widest stretch and the green banks and waterfall pools beside it.
-  if (s.brush === 'river') return RIVER_REACH;
+  if (s.brush === 'river') {
+    // A wide river drawn by hand: its half width (ragged banks included) and its banks beyond.
+    let wide = 0;
+    if (!s.erase && s.widths) for (const v of s.widths) wide = Math.max(wide, v);
+    return Math.max(RIVER_REACH, wide * 0.75 + 19);
+  }
   const extra = s.brush === 'volcano' ? 1.6 : s.brush === 'waterfall' || s.brush === 'skyfall' ? 40 : s.brush === 'crater' ? 4 : s.brush === 'whirlpool' ? 1.1 : s.brush === 'cliffs' ? 3 : s.brush === 'canyon' ? 2.3 : s.brush === 'plateau' ? 1.55 : (1 + s.variation * 0.35) * (1 + s.roughness * 0.5) + 0.05;
   return r * extra;
 }

@@ -4,7 +4,7 @@ import { autoCoverName, climateAt, climateCrystals, nearestPoint, rainClass, RAI
 import { brushInfo, inSeason, offSurface, penColour, roundPath, sketchCourse, strokeBounds, ZONES, type BrushId, type Stroke } from '../core/paint';
 import { cToF, kmPerDegree, latitudeAt, southLatitude } from '../core/settings';
 import { surfaceAt } from '../core/terrain';
-import { finishCourse, onWater } from '../core/water';
+import { finishCourse } from '../core/water';
 import { formatDistance, formatLatitude, kmToMiles, milesToKm } from '../core/units';
 import type { ReferenceImage, World } from '../core/world';
 import { MapCache, type MapLook } from '../render/mapcache';
@@ -1132,7 +1132,8 @@ export function createMapView(o: MapViewOptions): MapView {
 
   // Point mode for rivers and lava: the points clicked so far.
   let routing: { brush: 'river' | 'lava' | SketchBrush; ctrl: number[] } | null = null;
-  const pointsMode = (t: ToolState) => ((t.tool === 'river' || t.tool === 'lava') && t.settings.route === 'points' && !t.erase) || (isSketch(t.tool) && !t.erase && !adjustMode(t));
+  // (Rivers are always drawn by hand, with their width as drawn.)
+  const pointsMode = (t: ToolState) => (t.tool === 'lava' && t.settings.route === 'points' && !t.erase) || (isSketch(t.tool) && !t.erase && !adjustMode(t));
   const opts = () => {
     const s = o.world().settings;
     return { seed: s.seed, wrapKm: s.edges === 'wrap' ? s.widthKm : 0 };
@@ -1156,8 +1157,9 @@ export function createMapView(o: MapViewOptions): MapView {
 
   /** Settle a river or lava flow: find its course (point mode), what it joins and where it falls. */
   const settleCourse = (live: Stroke) => {
-    const course = finishCourse(o.world().surface, live, opts());
-    const done: Stroke = { ...live, pts: course.pts, joins: course.joins, falls: course.falls.length ? course.falls : undefined };
+    // A river ending close to another or to the water (on screen, as drawn) joins it or runs on into it.
+    const course = finishCourse(o.world().surface, live, { ...opts(), snapKm: 14 / view.scale });
+    const done: Stroke = { ...live, pts: course.pts, ...(course.widths ? { widths: course.widths } : {}), joins: course.joins, falls: course.falls.length ? course.falls : undefined };
     o.update(done);
     cache.updateStroke(o.world().surface, done, downstreamBounds(done));
     schedule();
@@ -1491,32 +1493,15 @@ export function createMapView(o: MapViewOptions): MapView {
         finishRoute();
         return true;
       }
-      // A click close to a river (on screen) lands on it, so tributaries are easy to join.
-      let snapped = false;
-      if (brush === 'river' && routing.ctrl.length >= 2) {
-        let best = 12 / view.scale;
-        for (const s of o.world().surface.strokes) {
-          if (s.brush !== 'river' || s.erase) continue;
-          for (let k = 0; k < s.pts.length; k += 2) {
-            const d = Math.hypot(s.pts[k] - x, s.pts[k + 1] - y);
-            if (d < best) {
-              best = d;
-              x = s.pts[k];
-              y = s.pts[k + 1];
-              snapped = true;
-            }
-          }
-        }
-      }
       routing.ctrl.push(x, y);
-      // A river ends as soon as a point lands on water (sea, lake or another river).
-      if (brush === 'river' && routing.ctrl.length >= 4 && (snapped || onWater(o.world().surface, x, y, opts()))) finishRoute();
-      else o.notice(routing.ctrl.length === 2 ? `Now click points along the way. Tap the last point again or press Enter to finish${brush === 'river' ? ' (a river also finishes on water)' : ''}; Backspace takes back a point, Esc cancels.` : `${routing.ctrl.length / 2} points.`);
+      o.notice(routing.ctrl.length === 2 ? 'Now click points along the way. Tap the last point again or press Enter to finish; Backspace takes back a point, Esc cancels.' : `${routing.ctrl.length / 2} points.`);
       schedule();
       return true;
     }
     const st: Omit<Stroke, 'id'> = { ...t.settings, brush: t.tool, erase: t.erase || undefined, pts: [x, y] };
     st.pts = roundPath(st.pts);
+    // A river drawn by hand: its width at each point is the brush's as it is drawn.
+    if (st.brush === 'river' && !st.erase) Object.assign(st, { widths: [Math.round(st.size * 1000) / 1000], route: 'draw', ctrl: undefined, width: undefined, wander: undefined });
     const live = o.begin(st);
     drawing = { stroke: live, pointer: e.pointerId };
     // The Underdark's brushes never change the surface picture.
@@ -1545,10 +1530,12 @@ export function createMapView(o: MapViewOptions): MapView {
     const p = st.pts;
     const lx = p[p.length - 2];
     const ly = p[p.length - 1];
-    const step = Math.max(st.size * 0.12, 3 / view.scale);
+    // A river takes the brush's width as it is now ([ and ] while drawing widen or narrow it from here on).
+    const riverWidth = st.widths ? Math.round(o.tool().settings.size * 1000) / 1000 : 0;
+    const step = Math.max((st.widths ? Math.min(riverWidth, st.size) : st.size) * 0.12, 3 / view.scale);
     if (Math.hypot(x - lx, y - ly) < step) return;
     // Paint as you go: the stroke grows in the world, and only the changed part is redrawn.
-    const grown: Stroke = { ...st, pts: [...p, ...roundPath([x, y])] };
+    const grown: Stroke = { ...st, pts: [...p, ...roundPath([x, y])], ...(st.widths ? { widths: [...st.widths, riverWidth] } : {}) };
     drawing.stroke = grown;
     o.update(grown);
     // The Underdark's brushes never change the surface picture.

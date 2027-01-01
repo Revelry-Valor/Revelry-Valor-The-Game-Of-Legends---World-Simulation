@@ -1,7 +1,7 @@
 import { nearestPoint, type Climate } from './climate';
 import { fbm } from './noise';
 import { sketchCourse, type Surface } from './paint';
-import { flowAt, riverNetwork, widthForFlow } from './water';
+import { riverNetwork, widthAt } from './water';
 import type { WorldSettings } from './settings';
 import { evaluate, type Grid } from './terrain';
 
@@ -64,17 +64,22 @@ export interface FineGround {
   /** 1 on a cliff or other bare rock face outside a canyon (a cut provinces form round); inside a canyon 1, a ravine 2. */
   cliff: Uint8Array;
   gorge: Uint8Array;
+  /** 1 where a river runs too wide to wade (at least the ford width asked for): traced unbroken, a cut provinces form round. */
+  ford: Uint8Array;
 }
+
+/** Rivers at least this wide (km, about 330 feet) can't be waded: they part provinces (unless asked otherwise). */
+export const FORD_KM = 0.1;
 
 /** Rivers at least this wide (km) part provinces, as they part regions (REDESIGN.md 8.13). */
 export const BIG_RIVER_KM = 1.0;
 
 /** Sample the painted surface on a fine grid, a strip at a time (so a big grid needs little memory). */
-export function sampleGround(surface: Surface, s: WorldSettings, grid: Grid, bigRiverKm = BIG_RIVER_KM): FineGround {
+export function sampleGround(surface: Surface, s: WorldSettings, grid: Grid, bigRiverKm = BIG_RIVER_KM, fordKm = Infinity): FineGround {
   const { w, h } = grid;
   const n = w * h;
   const wrapKm = s.edges === 'wrap' ? s.widthKm : 0;
-  const out: FineGround = { grid, wrapKm, land: new Uint8Array(n), ground: new Float32Array(n), band: new Uint8Array(n), height: new Float32Array(n), lake: new Uint8Array(n), river: new Uint8Array(n), cliff: new Uint8Array(n), gorge: new Uint8Array(n) };
+  const out: FineGround = { grid, wrapKm, land: new Uint8Array(n), ground: new Float32Array(n), band: new Uint8Array(n), height: new Float32Array(n), lake: new Uint8Array(n), river: new Uint8Array(n), cliff: new Uint8Array(n), gorge: new Uint8Array(n), ford: new Uint8Array(n) };
   const rows = Math.max(1, Math.floor(250_000 / Math.max(1, w)));
   for (let j0 = 0; j0 < h; j0 += rows) {
     const hh = Math.min(rows, h - j0);
@@ -154,9 +159,14 @@ export function sampleGround(surface: Surface, s: WorldSettings, grid: Grid, big
   }
   // Big rivers (at least `bigRiverKm` wide) traced from their own course at their true width,
   // never less than one point and unbroken point to point: the river itself, not the drawing of it.
+  // Rivers too wide to wade (at least `fordKm`) are traced the same way, as a line.
+  let big = true;
   const wet = (k: number) => {
-    if (k >= 0 && out.land[k] && !out.lake[k]) out.river[k] = 2;
+    if (k < 0 || !out.land[k] || out.lake[k]) return;
+    out.ford[k] = 1;
+    if (big) out.river[k] = 2;
   };
+  const least = Math.min(bigRiverKm, fordKm);
   for (const r of riverNetwork(surface).values()) {
     const p = r.stroke.pts;
     let last = -1;
@@ -164,11 +174,12 @@ export function sampleGround(surface: Surface, s: WorldSettings, grid: Grid, big
       const len = Math.hypot(p[q + 2] - p[q], p[q + 3] - p[q + 1]);
       const steps = Math.max(1, Math.ceil(len / (px * 0.3)));
       for (let t = 0; t <= steps; t++) {
-        const width = widthForFlow(flowAt(r, r.cum[q / 2] + (len * t) / steps));
-        if (width < bigRiverKm) {
+        const width = widthAt(r, r.cum[q / 2] + (len * t) / steps);
+        if (width < least) {
           last = -1;
           continue;
         }
+        big = width >= bigRiverKm;
         const x = p[q] + ((p[q + 2] - p[q]) * t) / steps;
         const y = p[q + 1] + ((p[q + 3] - p[q + 1]) * t) / steps;
         const k = at(x, y);
@@ -183,7 +194,7 @@ export function sampleGround(surface: Surface, s: WorldSettings, grid: Grid, big
         }
         // A river wider than a point covers the points within its banks.
         const half = width / 2;
-        if (half > px * 0.5) {
+        if (big && half > px * 0.5) {
           const R = Math.ceil(half / px);
           for (let dj = -R; dj <= R; dj++) for (let di = -R; di <= R; di++) if ((di * di + dj * dj) * px * px <= half * half) wet(at(x + di * px, y + dj * px));
         }

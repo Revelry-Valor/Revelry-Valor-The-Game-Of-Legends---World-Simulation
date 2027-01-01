@@ -428,6 +428,22 @@ A separate tool. You draw lines along crests and edges by hand (never suggested 
 - Rivers look realistic, winding naturally.
 - **Built (Phase 2):** a click near a river (on screen) snaps onto it, so joining is easy. River brush sliders: **Width** (at the source) and **Wandering** (how far it may bend from its course, in miles; 0 = none). A river's width comes from the water it carries: its source width, plus what it gathers along its length, plus every river that joins it. Rivers are drawn a little wider than life on the map, as map makers do, so they read at any zoom. Waterfalls form where a course runs off a plateau top, over a cliff face or into a gorge (only going down; one per drop).
 
+**Rivers drawn by hand (decided, replaces point mode, Wandering and rivers widening by themselves)**
+The author's message: rivers had gaps where they met the sea and where they met each other (most plainly once provinces were made), and struggled to widen downstream as rivers joined. Rivers become a plain drawing tool, all by hand:
+- **Width is the brush:** the ring on the map is the river's width, bank to bank. Keys [ and ] narrow or widen it, even while drawing, so a river widens downstream where its author widens it. Nothing widens by itself any more.
+- **Roughness** gives the banks definition (in and out by up to half the width). No more Wandering.
+- **Its width is kept at every point**, source to mouth (for ships and trade on rivers later), and its width at the mouth (for beaches and coasts later).
+- **It meets what it ends on:** ended near another river (close on screen), it joins it on its middle line; ended near the sea or a lake, it runs on into it. River provinces reach the coast and the river they join.
+- **Rivers too wide to wade part provinces:** borders run along them, never across. Set in the Provinces tab ("Rivers part provinces", 330 feet by default); wide ones still have provinces of their own.
+- The rest of the author's list, in order: beaches and coastlines (with river mouths); settlement spots (those by water nearer it, more varied spacing, no empty bands between counties); paths (no crossing a border twice, no missing links); river routes for trade.
+
+**Built: the river brush** (`core/water.ts` `widthAt`, `mouthOf`, `finishCourse`, `runOnToWater`; `core/paint.ts` `widths`; `core/terrain.ts`; `core/finegeo.ts` `ford`, `FORD_KM`; `core/provinces.ts` `fordKm`, river courses; `ui/mapview.ts`, `ui/toolpanel.ts`, `ui/provinces.ts`).
+- A river stroke keeps `widths`, one for each point of its course, the brush's width as it was drawn. Everything that asks how wide a river is (the map, climate, geography, provinces) reads it with `widthAt`. Older rivers, routed through points, keep their widths from the water they carry, so old worlds look as they did.
+- Drawn with roughness, its banks wander in and out by up to half its width (never drawn narrower than about a point of the map, so a stream still shows).
+- Settled when the drag ends: its last point goes onto the nearest point of the middle line of a river it ends within reach of (that river's half width and the larger of 1.5 km, twice its own width, or 14 pixels on screen). Otherwise, ended on land with the sea or a lake within that reach (at least 4 km, or three times its width), it runs on to the water's edge and past it by its width.
+- River provinces go a step and a half past the last land point into the sea or lake (and start that far inside a lake a river leaves), and always include the river's very end; their banks are borders only over land.
+- Rivers at least `fordKm` wide (0.1 km by default) are traced unbroken on the provinces' grid as cuts: no province grows across one, and borders beside one are laid on its line.
+
 **Lakes**
 - Placed by you, or created automatically by rifts and waterfalls. Rainfall never creates lakes on its own.
 

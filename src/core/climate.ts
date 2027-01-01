@@ -1,7 +1,7 @@
 import { CLIMATE_DEFAULTS, kmPerDegree, type WorldSettings } from './settings';
 import { BRUSHES, COVER_BRUSHES, inSeason, type CoverBrush, type Stroke, type Surface } from './paint';
 import { evaluate } from './terrain';
-import { flowAt, riverNetwork, widthForFlow } from './water';
+import { riverNetwork, widthAt } from './water';
 import { climateFineGeo } from './finegeo';
 import { computeGeography, type Geography } from './geography';
 
@@ -1649,7 +1649,7 @@ function reefs(ctx: Ctx, surface: Surface, a: SeasonClimate, b: SeasonClimate): 
   const mouths: { x: number; y: number; r: number }[] = [];
   for (const r of riverNetwork(surface).values()) {
     const p = r.stroke.pts;
-    const width = widthForFlow(flowAt(r, r.total));
+    const width = widthAt(r, r.total);
     mouths.push({ x: p[p.length - 2], y: p[p.length - 1], r: 20 + 120 * width });
   }
   for (let k = 0; k < n; k++) {

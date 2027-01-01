@@ -1,6 +1,6 @@
 import type { Climate } from './climate';
-import { BAND, BANDS, BIG_RIVER_KM, fineGeography, fineGrid, fineIndex, keepWhole, neighbours4, sampleGround } from './finegeo';
-import { flowAt, pointAt, riverNetwork, widthForFlow } from './water';
+import { BAND, BANDS, BIG_RIVER_KM, FORD_KM, fineGeography, fineGrid, fineIndex, keepWhole, neighbours4, sampleGround } from './finegeo';
+import { pointAt, riverNetwork, widthAt } from './water';
 import { fbm } from './noise';
 import type { Surface } from './paint';
 import type { WorldSettings } from './settings';
@@ -41,6 +41,8 @@ export interface SavedProvinces {
   canyonMi?: number;
   ravineMi?: number;
   riverMinKm?: number;
+  /** How wide a river must be to part provinces (km): too wide to wade. */
+  fordKm?: number;
   /** x, y of each seed (km). */
   seeds: number[];
   ids: number[];
@@ -76,6 +78,8 @@ interface Stage {
   label: Int32Array;
   /** The big rivers' courses over land (their water only), for the river provinces. */
   courses: RiverCourse[];
+  /** Every river too wide to wade (the big ones too), for laying the borders along them on their line. */
+  fords: RiverCourse[];
 }
 
 /** A stretch of a big river over land: its line (km) and its width at each point (km). */
@@ -92,25 +96,49 @@ export interface RiverCourse {
 function bigRiverCourses(surface: Surface, g: ReturnType<typeof sampleGround>, grid: Grid, bigKm: number): RiverCourse[] {
   const out: RiverCourse[] = [];
   const step = grid.px * 0.5;
+  // Where a river runs into the sea or a lake (or out of a lake), its water goes on a step and a
+  // half past the last land point, so it meets the open water with no strip of land between.
+  const over = 3;
   for (const r of riverNetwork(surface).values()) {
     let run: { pts: number[]; widths: number[] } | null = null;
     let part = 0;
+    /** Points just before the run, on open water (to start it inside the lake it leaves). */
+    let before: { x: number; y: number; width: number }[] = [];
+    /** Points past the run into open water still to add. */
+    let after = 0;
     const end = () => {
       if (run && run.pts.length >= 4) out.push({ key: `${r.stroke.id}:${part++}`, ...run });
       run = null;
+      after = 0;
     };
-    for (let t = 0; t <= r.total + 1e-6; t += step) {
-      const tt = Math.min(t, r.total);
-      const width = widthForFlow(flowAt(r, tt));
+    const push = (x: number, y: number, width: number) => {
+      run!.pts.push(Math.round(x * 100) / 100, Math.round(y * 100) / 100);
+      run!.widths.push(width);
+    };
+    // Evenly along it, its very end always included (where it meets another river or the sea).
+    const samples = Math.max(1, Math.ceil(r.total / step));
+    for (let q = 0; q <= samples; q++) {
+      const tt = (r.total * q) / samples;
+      const width = widthAt(r, tt);
       const [x, y] = pointAt(r, tt);
       const k = fineIndex(grid, g.wrapKm, x, y);
-      if (width < bigKm || k < 0 || !g.land[k] || g.lake[k]) {
-        end();
+      const open = k >= 0 && (!g.land[k] || !!g.lake[k]);
+      if (width < bigKm || k < 0 || open) {
+        if (run && open && width >= bigKm) {
+          if (after === 0) after = over;
+          push(x, y, width);
+          if (--after === 0) end();
+        } else end();
+        before = open && width >= bigKm ? [...before, { x, y, width }].slice(-over) : [];
         continue;
       }
-      run ??= { pts: [], widths: [] };
-      run.pts.push(Math.round(x * 100) / 100, Math.round(y * 100) / 100);
-      run.widths.push(width);
+      if (!run) {
+        run = { pts: [], widths: [] };
+        for (const b of before) push(b.x, b.y, b.width);
+      }
+      after = 0;
+      before = [];
+      push(x, y, width);
     }
     end();
   }
@@ -126,6 +154,7 @@ export interface ProvinceSizes {
   canyonMi: number;
   ravineMi: number;
   riverMinKm: number;
+  fordKm: number;
 }
 /** The sizes asked for (or saved), filled in from the land size where not given. */
 export function sizesOf(sizeMi: number, o: Partial<ProvinceSizes>): ProvinceSizes {
@@ -136,6 +165,7 @@ export function sizesOf(sizeMi: number, o: Partial<ProvinceSizes>): ProvinceSize
     canyonMi: mi(o.canyonMi ?? sizeMi * 0.8),
     ravineMi: mi(o.ravineMi ?? sizeMi * 0.8),
     riverMinKm: Math.max(0.1, Math.min(10, o.riverMinKm ?? BIG_RIVER_KM)),
+    fordKm: Math.max(0.01, Math.min(10, o.fordKm ?? FORD_KM)),
   };
 }
 const sameSizes = (a: ProvinceSizes, b: ProvinceSizes) => (Object.keys(a) as (keyof ProvinceSizes)[]).every((k) => Math.abs(a[k] - b[k]) < 1e-9);
@@ -243,7 +273,7 @@ function growStage(surface: Surface, s: WorldSettings, cl: Climate, sizeMi: numb
   const mountainKm = milesToKm(sz.mountainMi);
   // Fine enough for the smallest of the sizes.
   const grid = fineGrid(s, provinceGridKm(s, Math.min(sizeMi, sz.mountainMi, sz.riverMi, sz.canyonMi, sz.ravineMi)));
-  const g = sampleGround(surface, s, grid, sz.riverMinKm);
+  const g = sampleGround(surface, s, grid, sz.riverMinKm, sz.fordKm);
   const fg = fineGeography(cl, g, s.seed);
   const { w, h, px, x0, y0 } = grid;
   const n = w * h;
@@ -258,9 +288,9 @@ function growStage(surface: Surface, s: WorldSettings, cl: Climate, sizeMi: numb
   const key = new Int32Array(n);
   const bigRiver = (k: number) => g.river[k] === 2;
   const medium = (k: number) => (!g.land[k] ? SEA : g.lake[k] ? LAKE : LAND);
-  // Cuts growth never crosses: cliffs, and big rivers.
+  // Cuts growth never crosses: cliffs, big rivers, and rivers too wide to wade.
   const cut = new Uint8Array(n);
-  for (let k = 0; k < n; k++) if (g.cliff[k] || (bigRiver(k) && g.land[k] && !g.lake[k])) cut[k] = 1;
+  for (let k = 0; k < n; k++) if (g.cliff[k] || ((bigRiver(k) || g.ford[k]) && g.land[k] && !g.lake[k])) cut[k] = 1;
   // Each point's group; the heart of a wide range of peaks (far from lower ground) is wasteland.
   const grp = new Uint8Array(n);
   {
@@ -521,7 +551,7 @@ function growStage(surface: Surface, s: WorldSettings, cl: Climate, sizeMi: numb
     }
   }
   wholeProvinces(label, zone, w, h, wrap);
-  return { grid, g, fg, zone, zm, zg, seedPix, seedId, nextId, label, courses: bigRiverCourses(surface, g, grid, sz.riverMinKm) };
+  return { grid, g, fg, zone, zm, zg, seedPix, seedId, nextId, label, courses: bigRiverCourses(surface, g, grid, sz.riverMinKm), fords: bigRiverCourses(surface, g, grid, Math.min(sz.fordKm, sz.riverMinKm)) };
 }
 
 /** Hand edits, then each province's record, borders and outline. */
@@ -655,7 +685,7 @@ function finish(st: Stage, cl: Climate, sizeMi: number, seaFactor: number, edits
       if (m) [c.pts[e], c.pts[e + 1]] = m;
     }
   }
-  onRivers(chains, st.courses, provinces, grid, wrap);
+  onRivers(chains, st.fords ?? st.courses, provinces, grid, wrap);
   const ringMap = assembleRings(chains, w, wrap, held);
   const borders = chains.map((c) => ({ pts: toKm(c.pts), a: c.left, b: c.right }));
   const rings = provinces.map((_, l) => (ringMap.get(l) ?? []).map(toKm));
@@ -716,6 +746,8 @@ function finish(st: Stage, cl: Climate, sizeMi: number, seaFactor: number, edits
         const left: number[] = [];
         const right: number[] = [];
         const sides: number[][] = [[], []];
+        /** Whether each point is over land (its banks are borders there; past the coast they are not). */
+        const over: boolean[] = [];
         for (let i = 0; i < widths.length; i++) {
           const pa = Math.max(0, i - 1);
           const pb = Math.min(widths.length - 1, i + 1);
@@ -729,6 +761,7 @@ function finish(st: Stage, cl: Climate, sizeMi: number, seaFactor: number, edits
           const y = pts[2 * i + 1];
           left.push(x + nx * hw, y + ny * hw);
           right.push(x - nx * hw, y - ny * hw);
+          over.push(isLand(labelAt(x, y)));
           // The land either side.
           const reach = hw + px * 0.75;
           sides[0].push(labelAt(x + nx * reach, y + ny * reach));
@@ -761,7 +794,11 @@ function finish(st: Stage, cl: Climate, sizeMi: number, seaFactor: number, edits
           for (const [l, n] of count) if (n > bc) [best, bc] = [l, n];
           return best;
         };
-        borders.push({ pts: left.map((v) => Math.round(v * 100) / 100), a: index, b: most(sides[0]) }, { pts: right.map((v) => Math.round(v * 100) / 100), a: index, b: most(sides[1]) });
+        const bank = (line: number[]) => line.filter((_, q) => over[q >> 1]).map((v) => Math.round(v * 100) / 100);
+        for (const [line, side] of [[left, sides[0]], [right, sides[1]]] as const) {
+          const b = bank(line);
+          if (b.length >= 4) borders.push({ pts: b, a: index, b: most(side) });
+        }
         link(index, prev);
         prev = index;
         void len;

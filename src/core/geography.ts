@@ -1,7 +1,7 @@
 import type { Climate } from './climate';
 import { COVER_BRUSHES, sketchCourse, type Stroke, type Surface } from './paint';
 import type { WorldSettings } from './settings';
-import { flowAt, riverNetwork, widthForFlow } from './water';
+import { flowAt, riverNetwork, widthAt } from './water';
 import { regionAt, waterAt, type FineGeo } from './finegeo';
 
 /**
@@ -780,7 +780,7 @@ export function freshWaters(surface: Surface): { lakes: (GeoFeature & { dabs: nu
   const rivers: RiverFeature[] = [];
   for (const r of riverNetwork(surface).values()) {
     if (r.stroke.pts.length < 4) continue;
-    rivers.push({ id: r.stroke.id, pts: r.stroke.pts, length: r.total, width: widthForFlow(flowAt(r, r.total * 0.5)) });
+    rivers.push({ id: r.stroke.id, pts: r.stroke.pts, length: r.total, width: widthAt(r, r.total * 0.5) });
   }
   const out = { lakes, rivers };
   freshCache.set(surface.strokes, out);
