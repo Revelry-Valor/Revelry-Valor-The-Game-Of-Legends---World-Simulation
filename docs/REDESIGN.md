@@ -463,6 +463,23 @@ The author's message: rivers had gaps where they met the sea and where they met 
 - On the counties test world: spots within 5 km of a river went from 20 to 39, and from 5 to 10 km from 78 to 100.
 - A settlement placed or moved by hand goes straight onto the nearest free spot where it is dropped (only where there are no counties is it first put on the climate's land), so a spot right by the shore is kept.
 
+**Built: paths that keep to the ground** (`core/spotnet.ts` `spotNet`; `core/provinces.ts` `ford`, `fordLines`).
+- One rule for every link: each spot walks to its near neighbours (five at most) in its own county and the counties round it, but not to one it reaches by way of another barely out of the way (20% at most). Before, neighbouring counties had one link, between their two nearest spots, so settlements side by side across a border often had no path. Now most neighbouring counties are joined by several.
+- A link is kept only if its straight way keeps to its own county, or between neighbouring counties goes from the one into the other once and through no third, and never over the sea or a lake. (The counties' grid is coarse: a stretch under half a point is its roughness.)
+- Over a river too wide to wade (its line, kept on the province map), a way is a crossing, where a bridge, ford or ferry goes. It runs only between spots on that river, one on each bank, and other settlements cross by way of those bank towns.
+- Each county's spots are all joined up, and no stretch of country is cut off from its neighbours: where a piece would be, it takes its best pair, over the river if need be.
+- On a test world with two rivers, measured the same way before and after:
+
+| | Before | After |
+|---|---|---|
+| Same-county links leaving their county | 829 | 1 |
+| Links crossing a border more than once | 99 | 0 |
+| Links through a third county | 1,247 | 1 |
+| Links over the sea | 38 | 0 |
+| Links between counties | 7,588 | 16,961 |
+
+  The network takes under a second to build (a quarter of a second before).
+
 **Lakes**
 - Placed by you, or created automatically by rifts and waterfalls. Rainfall never creates lakes on its own.
 

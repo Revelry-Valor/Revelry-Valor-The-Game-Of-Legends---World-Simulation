@@ -94,66 +94,174 @@ export function spotNet(pm: ProvinceMap): SpotNet {
     ea.push(Math.min(i, j));
     eb.push(Math.max(i, j));
   };
-  // ---- Within each county: near neighbours, not past one on the way; then all joined up.
-  for (const c of cm.counties) {
-    const f = first[c.index];
-    const m = c.spots.length / 2;
-    const nodes = Array.from({ length: m }, (_, i) => f + i);
-    const near = nodes.map((i) => nodes.filter((j) => j !== i).sort((p, q) => d(i, p) - d(i, q)).slice(0, NEAREST));
-    const mine: [number, number][] = [];
-    for (let s = 0; s < m; s++)
-      for (const j of near[s]) {
-        const i = nodes[s];
-        const ab = d(i, j);
-        let via = false;
-        for (const k of new Set([...near[s], ...near[j - f]])) {
-          if (k === i || k === j) continue;
-          const ak = d(i, k);
-          const kb = d(k, j);
-          if (ak < ab && kb < ab && ak + kb <= ab * NET_DETOUR) {
-            via = true;
-            break;
-          }
-        }
-        if (!via) mine.push([i, j]);
-      }
-    // Joined up: any piece cut off joins the rest by its nearest pair.
-    const parent = new Map(nodes.map((i) => [i, i]));
-    const find = (i: number): number => (parent.get(i) === i ? i : find(parent.get(i)!));
-    for (const [i, j] of mine) {
-      link(i, j);
-      parent.set(find(i), find(j));
+  // ---- How a straight way between two spots goes over the ground: it must keep to their own
+  // county (or, between neighbouring counties, go from the one into the other once, through no
+  // third), and never over the sea or a lake. Over a river too wide to wade it is a crossing.
+  // (The counties' grid is coarse: a stretch under half a point into another county is the grid's
+  // roughness, not the way's.)
+  const { w: GW, h: GH, px: GP, x0: GX, y0: GY } = pm.grid;
+  const gridAt = (X: number, Y: number) => {
+    let gi = Math.round((X - GX) / GP);
+    const gj = Math.round((Y - GY) / GP);
+    if (gj < 0 || gj >= GH) return -1;
+    if (gi < 0 || gi >= GW) {
+      if (!W) return -1;
+      gi = ((gi % GW) + GW) % GW;
     }
-    for (;;) {
-      const root = find(nodes[0]);
-      const out = nodes.filter((i) => find(i) !== root);
-      if (!out.length) break;
-      let best: [number, number] | null = null;
-      for (const i of nodes) if (find(i) === root) for (const j of out) if (!best || d(i, j) < d(best[0], best[1])) best = [i, j];
-      link(best![0], best![1]);
-      parent.set(find(best![1]), root);
+    return gj * GW + gi;
+  };
+  const rivers = riverRings(pm);
+  // The rivers too wide to wade, as lines with their boxes.
+  const fords = (pm.fordLines ?? []).map((l) => {
+    const box: [number, number, number, number] = [Infinity, Infinity, -Infinity, -Infinity];
+    for (let q = 0; q < l.length; q += 2) [box[0], box[1], box[2], box[3]] = [Math.min(box[0], l[q]), Math.min(box[1], l[q + 1]), Math.max(box[2], l[q]), Math.max(box[3], l[q + 1])];
+    return { line: l, box };
+  });
+  const overFord = (i: number, j: number) => fords.some((f) => segBox(f.box, x[i], y[i], x[i] + dx(x[j] - x[i]), y[j]) && crossesLine(f.line, x[i], y[i], x[i] + dx(x[j] - x[i]), y[j]));
+  const overBig = (i: number, j: number) => rivers.some((r) => segBox(r.box, x[i], y[i], x[i] + dx(x[j] - x[i]), y[j]) && crossesRing(r.ring, x[i], y[i], x[i] + dx(x[j] - x[i]), y[j]));
+  /** 0 not a way; 1 a way; 2 a way over a river too wide to wade (a crossing). */
+  const wayOf = (i: number, j: number): number => {
+    const A = county[i];
+    const B = county[j];
+    const ex = dx(x[j] - x[i]);
+    const ey = y[j] - y[i];
+    const steps = Math.max(2, Math.ceil(Math.hypot(ex, ey) / (GP * 0.25)));
+    const seq: number[] = [];
+    let run = -2;
+    let len = 0;
+    const close = () => {
+      if (run !== -2 && len >= 2 && seq[seq.length - 1] !== run) seq.push(run);
+    };
+    for (let s = 1; s < steps; s++) {
+      const k = gridAt(x[i] + (ex * s) / steps, y[i] + (ey * s) / steps);
+      if (k < 0) return 0;
+      let c = cm.label[k];
+      if (c < 0) {
+        const l = pm.label[k];
+        const kind = l >= 0 ? pm.provinces[l].kind : 'sea';
+        if (kind === 'sea' || kind === 'lake') {
+          // Water a little way off the coast is the grid's roughness too; more is not walkable.
+          c = -3;
+        } else c = run >= 0 ? run : A;
+      }
+      if (c === run) len++;
+      else {
+        close();
+        run = c;
+        len = 1;
+      }
+    }
+    close();
+    if (seq.includes(-3)) return 0;
+    const ok = A === B ? seq.every((c) => c === A) : seq.every((c) => c === A || c === B) && seq.filter((c, q) => q > 0 && c !== seq[q - 1]).length <= 1 && (seq.length === 0 || seq[0] === A);
+    if (!ok) return 0;
+    return overFord(i, j) || overBig(i, j) ? 2 : 1;
+  };
+  const way = new Map<number, number>();
+  const wayCached = (i: number, j: number) => {
+    const k = Math.min(i, j) * N + Math.max(i, j);
+    let v = way.get(k);
+    if (v === undefined) {
+      v = i < j ? wayOf(i, j) : wayOf(j, i);
+      way.set(k, v);
+    }
+    return v;
+  };
+  // ---- Each spot walks to its near neighbours, in its county and the counties round it, by good
+  // ways (above), but not to one it reaches by way of another barely out of the way. A crossing
+  // counts a little longer.
+  const nb = countyNeighbours(pm);
+  const cost = (i: number, j: number) => d(i, j) * (wayCached(i, j) === 2 ? 1.1 : 1);
+  const nodesOf = (c: number) => Array.from({ length: cm.counties[c].spots.length / 2 }, (_, q) => first[c] + q);
+  const near: number[][] = new Array(N);
+  for (const c of cm.counties) {
+    const pool = [...nodesOf(c.index), ...[...nb[c.index]].flatMap(nodesOf)];
+    for (const i of nodesOf(c.index)) {
+      const byD = pool.filter((j) => j !== i).sort((p, q) => d(i, p) - d(i, q));
+      const out: number[] = [];
+      for (const j of byD) {
+        if (out.length >= NEAREST) break;
+        if (d(i, j) > (out.length ? d(i, out[0]) * 3 : Infinity)) break;
+        // Over a river too wide to wade only from bank to bank (the spots on it): the rest cross by them.
+        const wy = wayCached(i, j);
+        if (wy === 1 || (wy === 2 && water[i] === 'river' && water[j] === 'river')) out.push(j);
+      }
+      near[i] = out;
     }
   }
-  // ---- Neighbouring counties: their nearest spots (across a big river, spots on its banks where there are any).
-  const rivers = riverRings(pm);
-  const crosses = (i: number, j: number) => rivers.some((r) => segBox(r.box, x[i], y[i], x[i] + dx(x[j] - x[i]), y[j]) && crossesRing(r.ring, x[i], y[i], x[i] + dx(x[j] - x[i]), y[j]));
-  const nb = countyNeighbours(pm);
+  for (let i = 0; i < N; i++)
+    for (const j of near[i] ?? []) {
+      const ab = cost(i, j);
+      let via = false;
+      for (const k of new Set([...near[i], ...(near[j] ?? [])])) {
+        if (k === i || k === j || !wayCached(i, k) || !wayCached(k, j)) continue;
+        const ak = cost(i, k);
+        const kb = cost(k, j);
+        if (ak < ab && kb < ab && ak + kb <= ab * NET_DETOUR) {
+          via = true;
+          break;
+        }
+      }
+      if (!via) link(i, j);
+    }
+  // ---- Each county's spots all joined up (any piece cut off joins the rest by its nearest good pair,
+  // else its nearest pair), and neighbouring counties joined (by their nearest good pair, else nearest).
+  const parent = new Int32Array(N).map((_, i) => i);
+  const find = (i: number): number => {
+    while (parent[i] !== i) i = parent[i] = parent[parent[i]];
+    return i;
+  };
+  for (let e = 0; e < ea.length; e++) if (county[ea[e]] === county[eb[e]]) parent[find(ea[e])] = find(eb[e]);
+  /** How good a way between two spots is: 0 a way over land, 1 a crossing from bank to bank, 2 another crossing, 3 no way. */
+  const rank = (i: number, j: number) => {
+    const wy = wayCached(i, j);
+    return wy === 1 ? 0 : wy === 2 ? (water[i] === 'river' && water[j] === 'river' ? 1 : 2) : 3;
+  };
+  const nearestPair = (A: number[], B: number[]) => {
+    let best: [number, number] | null = null;
+    let br = 4;
+    for (const i of A)
+      for (const j of B) {
+        const r = rank(i, j);
+        if (!best || r < br || (r === br && d(i, j) < d(best[0], best[1]))) [best, br] = [[i, j], r];
+      }
+    return best ? { pair: best, rank: br } : null;
+  };
+  for (const c of cm.counties) {
+    const nodes = nodesOf(c.index);
+    for (;;) {
+      const root = find(nodes[0]);
+      const inRoot = nodes.filter((i) => find(i) === root);
+      const out = nodes.filter((i) => find(i) !== root);
+      if (!out.length) break;
+      const best = nearestPair(inRoot, out)!.pair;
+      link(best[0], best[1]);
+      parent[find(best[1])] = root;
+    }
+  }
+  const joined = new Set<string>();
+  for (let e = 0; e < ea.length; e++) if (county[ea[e]] !== county[eb[e]]) joined.add(`${Math.min(county[ea[e]], county[eb[e]])},${Math.max(county[ea[e]], county[eb[e]])}`);
+  // (Counties facing each other across a river too wide to wade are joined only from bank to bank:
+  // otherwise by way of the bank towns.)
+  const later: [number, number, [number, number]][] = [];
   cm.counties.forEach((c, ci) => {
     for (const o of nb[ci]) {
-      if (o < ci) continue;
-      const A = Array.from({ length: c.spots.length / 2 }, (_, i) => first[ci] + i);
-      const B = Array.from({ length: cm.counties[o].spots.length / 2 }, (_, i) => first[o] + i);
-      let best: [number, number] | null = null;
-      for (const i of A) for (const j of B) if (!best || d(i, j) < d(best[0], best[1])) best = [i, j];
+      if (o < ci || joined.has(`${ci},${o}`)) continue;
+      const best = nearestPair(nodesOf(ci), nodesOf(o));
       if (!best) continue;
-      if (crosses(best[0], best[1])) {
-        let bank: [number, number] | null = null;
-        for (const i of A) if (water[i] === 'river') for (const j of B) if (water[j] === 'river' && (!bank || d(i, j) < d(bank[0], bank[1]))) bank = [i, j];
-        if (bank && d(bank[0], bank[1]) < d(best[0], best[1]) * 2) best = bank;
-      }
-      link(best[0], best[1]);
+      if (best.rank <= 1) link(best.pair[0], best.pair[1]);
+      else later.push([ci, o, best.pair]);
     }
   });
+  // Nothing cut off: wherever counties that border each other are still in separate pieces of the
+  // network, they are joined by their best pair (over the river if need be).
+  parent.forEach((_, i) => (parent[i] = i));
+  for (let e = 0; e < ea.length; e++) parent[find(ea[e])] = find(eb[e]);
+  for (const [ci, o, pair] of later) {
+    if (find(first[ci]) === find(first[o])) continue;
+    link(pair[0], pair[1]);
+    parent[find(pair[0])] = find(pair[1]);
+  }
   const E = ea.length;
   const net: SpotNet = {
     x,
@@ -170,7 +278,7 @@ export function spotNet(pm: ProvinceMap): SpotNet {
   for (let e = 0; e < E; e++) {
     net.links[ea[e]].push(e);
     net.links[eb[e]].push(e);
-    if (crosses(ea[e], eb[e])) net.crossing[e] = 1;
+    if (wayCached(ea[e], eb[e]) === 2 || overBig(ea[e], eb[e])) net.crossing[e] = 1;
   }
   cache.set(pm, net);
   return net;
@@ -250,6 +358,22 @@ function riverRings(pm: ProvinceMap): { ring: number[]; box: [number, number, nu
   return out;
 }
 const segBox = (b: [number, number, number, number], ax: number, ay: number, bx: number, by: number) => Math.max(ax, bx) >= b[0] && Math.min(ax, bx) <= b[2] && Math.max(ay, by) >= b[1] && Math.min(ay, by) <= b[3];
+/** Does a segment cross a line (open)? */
+function crossesLine(l: number[], ax: number, ay: number, bx: number, by: number): boolean {
+  for (let i = 2; i < l.length; i += 2) if (segsCross(l[i - 2], l[i - 1], l[i], l[i + 1], ax, ay, bx, by)) return true;
+  return false;
+}
+function segsCross(cx: number, cy: number, qx: number, qy: number, ax: number, ay: number, bx: number, by: number): boolean {
+  const ex = bx - ax;
+  const ey = by - ay;
+  const fx = qx - cx;
+  const fy = qy - cy;
+  const den = ex * fy - ey * fx;
+  if (Math.abs(den) < 1e-12) return false;
+  const t = ((cx - ax) * fy - (cy - ay) * fx) / den;
+  const u = ((cx - ax) * ey - (cy - ay) * ex) / den;
+  return t >= 0 && t <= 1 && u >= 0 && u <= 1;
+}
 /** Does a segment cross a ring's outline? */
 function crossesRing(r: number[], ax: number, ay: number, bx: number, by: number): boolean {
   for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) {

@@ -212,6 +212,10 @@ export interface ProvinceMap {
   saved: SavedProvinces;
   /** Rivers at each fine point (1 a river, 2 a big one with provinces): where the land is next to fresh water. */
   river?: Uint8Array;
+  /** Rivers too wide to wade at each fine point (1). */
+  ford?: Uint8Array;
+  /** The lines (km) of the rivers too wide to wade, over land: a way over one is a crossing. */
+  fordLines?: number[][];
 }
 
 export const OFF_MAP = -3;
@@ -840,7 +844,7 @@ function finish(st: Stage, cl: Climate, sizeMi: number, seaFactor: number, edits
     ...(edits.length ? { edits } : {}),
     ...(Object.keys(riverIds).length ? { riverIds } : {}),
   };
-  return { grid, wrapKm: g.wrapKm, label, provinces, borders, rings, saved, river: g.river };
+  return { grid, wrapKm: g.wrapKm, label, provinces, borders, rings, saved, river: g.river, ford: g.ford, fordLines: (st.fords ?? []).map((c) => c.pts) };
 }
 
 /** Zones smaller than about a fifth of a province join the zone they border most (see generateProvinces). */

@@ -726,7 +726,7 @@ describe('the path network over the spots (step 3)', () => {
     env = buildEnv(computeClimate(surface, settings), lib, surface, pm);
   }, 120000);
 
-  it('joins up each county’s spots, and every pair of neighbouring counties by their nearest spots', () => {
+  it('joins up each county’s spots, and neighbouring counties', () => {
     const net = spotNet(pm);
     const cm = countiesOf(pm);
     expect(net.x.length).toBe(cm.counties.reduce((n, c) => n + c.spots.length / 2, 0));
@@ -754,9 +754,84 @@ describe('the path network over the spots (step 3)', () => {
       const [p, q] = [net.county[net.a[e]], net.county[net.b[e]]];
       if (p !== q) linked.add(`${Math.min(p, q)},${Math.max(p, q)}`);
     }
-    nb.forEach((set, c) => { for (const o of set) expect(linked.has(`${Math.min(c, o)},${Math.max(c, o)}`)).toBe(true); });
+    // Nearly every pair of neighbouring counties directly (not those with no good straight way
+    // between them, as at a corner or round a third county), and every pair through the network.
+    let direct = 0;
+    let all = 0;
+    nb.forEach((set, c) => { for (const o of set) if (o > c) [all, direct] = [all + 1, direct + (linked.has(`${c},${o}`) ? 1 : 0)]; });
+    expect(direct).toBeGreaterThan(all * 0.9);
+    const piece = new Int32Array(net.x.length).fill(-1);
+    for (let s0 = 0, p = 0; s0 < net.x.length; s0++) {
+      if (piece[s0] >= 0) continue;
+      const stack = [s0];
+      piece[s0] = p;
+      while (stack.length) {
+        const i = stack.pop()!;
+        for (const e of net.links[i]) {
+          const j = net.a[e] === i ? net.b[e] : net.a[e];
+          if (piece[j] < 0) [piece[j] = p, stack.push(j)];
+        }
+      }
+      p++;
+    }
+    nb.forEach((set, c) => { for (const o of set) expect(piece[net.first[c]]).toBe(piece[net.first[o]]); });
     // Not every spot to every other: a few links each.
     expect(net.a.length / net.x.length).toBeLessThan(3);
+  });
+
+  it('keeps each way to its own counties, over a border at most once, and never over the sea', () => {
+    const net = spotNet(pm);
+    const cm = countiesOf(pm);
+    const { w, px, x0, y0 } = pm.grid;
+    const at = (x: number, y: number) => Math.round((y - y0) / px) * w + Math.round((x - x0) / px);
+    let bad = 0;
+    for (let e = 0; e < net.a.length; e++) {
+      const i = net.a[e];
+      const j = net.b[e];
+      const A = net.county[i];
+      const B = net.county[j];
+      const steps = Math.max(2, Math.ceil(net.len[e] / (px * 0.25)));
+      // The counties it passes through, a stretch under half a point (the grid's roughness) not counted.
+      const runs: number[] = [];
+      let run = -9;
+      let len = 0;
+      let sea = 0;
+      const close = () => {
+        if (run !== -9 && len >= 2 && runs[runs.length - 1] !== run) runs.push(run);
+      };
+      for (let s = 1; s < steps; s++) {
+        const k = at(net.x[i] + ((net.x[j] - net.x[i]) * s) / steps, net.y[i] + ((net.y[j] - net.y[i]) * s) / steps);
+        let c = cm.label[k];
+        if (c < 0) {
+          sea = pm.provinces[pm.label[k]]?.kind === 'sea' ? sea + 1 : 0;
+          if (sea >= 2) bad++;
+          c = run >= 0 ? run : A;
+        } else sea = 0;
+        if (c === run) len++;
+        else {
+          close();
+          run = c;
+          len = 1;
+        }
+      }
+      close();
+      const changes = runs.filter((c, q) => q > 0 && c !== runs[q - 1]).length;
+      if (runs.some((c) => c !== A && c !== B) || changes > (A === B ? 0 : 1)) bad++;
+    }
+    // (A county with no good way to its neighbour may take its nearest all the same: rare.)
+    expect(bad).toBeLessThanOrEqual(Math.max(2, net.a.length * 0.001));
+  });
+
+  it('links spots side by side across a county border, not only each pair of counties\u2019 nearest', () => {
+    const net = spotNet(pm);
+    const pairs = new Map<string, number>();
+    for (let e = 0; e < net.a.length; e++) {
+      const [p, q] = [net.county[net.a[e]], net.county[net.b[e]]];
+      if (p !== q) pairs.set(`${Math.min(p, q)},${Math.max(p, q)}`, (pairs.get(`${Math.min(p, q)},${Math.max(p, q)}`) ?? 0) + 1);
+    }
+    const counts = [...pairs.values()];
+    // Most neighbouring counties are joined by more than one way.
+    expect(counts.filter((n) => n >= 2).length).toBeGreaterThan(counts.length * 0.5);
   });
 
   it('routes over the network not much further than straight there', () => {
